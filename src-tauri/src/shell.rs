@@ -8,7 +8,7 @@ use tauri::{
 use url::Url;
 use uuid::Uuid;
 
-use crate::{accounts::Account, user_agent, Ribox};
+use crate::{accounts::Account, links, user_agent, Ribox};
 
 pub const SIDEBAR: &str = "sidebar";
 pub const SIDEBAR_WIDTH: f64 = 64.0;
@@ -180,6 +180,12 @@ fn account_webview(
     {
         builder = builder.data_directory(profile_dir(app, account.id)?);
     }
+
+    let opener = app.clone();
+    builder = builder
+        .initialization_script(links::POPUP_CLOSE_JS)
+        .on_navigation(links::on_navigation)
+        .on_new_window(move |url, features| links::on_new_window(&opener, url, features));
 
     let id = account.id;
     Ok(builder.on_page_load(move |webview, payload| {

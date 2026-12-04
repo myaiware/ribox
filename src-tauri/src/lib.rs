@@ -7,6 +7,7 @@ use tauri::{
 
 mod accounts;
 mod commands;
+mod links;
 mod menu;
 #[cfg(feature = "probe")]
 mod probe;

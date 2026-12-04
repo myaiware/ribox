@@ -339,6 +339,102 @@ fn presets(app: &AppHandle) {
     let _ = webview.close();
 }
 
+const POPUP_TEST_URL: &str = "http://127.0.0.1:8765/popup-test.html";
+
+#[cfg(target_os = "macos")]
+fn allow_script_popups(webview: &Webview) {
+    use objc2::{msg_send, runtime::AnyObject};
+    let _ = webview.with_webview(|platform| unsafe {
+        let wk = platform.inner().cast::<AnyObject>();
+        let config: *mut AnyObject = msg_send![wk, configuration];
+        let preferences: *mut AnyObject = msg_send![config, preferences];
+        let _: () = msg_send![preferences, setJavaScriptCanOpenWindowsAutomatically: true];
+    });
+}
+
+fn popup_windows(app: &AppHandle) -> Vec<String> {
+    let mut windows: Vec<String> = app
+        .webview_windows()
+        .into_iter()
+        .filter(|(label, _)| label.starts_with("popup-"))
+        .map(|(label, window)| format!("{label}: {}", window.title().unwrap_or_default()))
+        .collect();
+    windows.sort();
+    windows
+}
+
+fn popups(app: &AppHandle) {
+    let wait = |secs| thread::sleep(Duration::from_secs(secs));
+    wait(2);
+    let account = {
+        let ribox = app.state::<Ribox>();
+        let mut store = ribox.store.lock().unwrap();
+        store
+            .add("Popup test", POPUP_TEST_URL, "#4a5568")
+            .expect("test account")
+    };
+    let window = app.get_window(MAIN_WINDOW).expect("main window");
+    if let Err(e) = shell::activate(&window, &account) {
+        return println!("POPUP open failed: {e}");
+    }
+    wait(3);
+    let Some(page) = shell::webview_of(app, account.id) else {
+        return println!("POPUP webview missing");
+    };
+    #[cfg(target_os = "macos")]
+    allow_script_popups(&page);
+    println!("POPUP[page] {}", eval(&page, "document.title"));
+
+    eval(&page, "sized(); 'ok'");
+    wait(2);
+    println!(
+        "POPUP[sized] open={:?} results={}",
+        popup_windows(app),
+        eval(&page, "JSON.stringify(results)")
+    );
+    wait(4);
+    println!(
+        "POPUP[sized] after child called window.close: {:?}",
+        popup_windows(app)
+    );
+
+    eval(&page, "blankThenLink(); 'ok'");
+    wait(3);
+    println!(
+        "POPUP[blank-then-link] windows={:?} results={}",
+        popup_windows(app),
+        eval(&page, "JSON.stringify(results)")
+    );
+
+    eval(&page, "document.getElementById('blank-link').click(); 'ok'");
+    wait(2);
+    println!("POPUP[target-blank] windows={:?}", popup_windows(app));
+
+    eval(&page, "plainLink(); 'ok'");
+    wait(2);
+    println!(
+        "POPUP[plain] windows={:?} results={}",
+        popup_windows(app),
+        eval(&page, "JSON.stringify(results)")
+    );
+
+    eval(&page, "document.getElementById('mail').click(); 'ok'");
+    wait(2);
+    println!(
+        "POPUP[mailto] page still at {}",
+        eval(&page, "location.href")
+    );
+
+    let _ = shell::hibernate(app, account.id);
+    let _ = app
+        .state::<Ribox>()
+        .store
+        .lock()
+        .unwrap()
+        .remove(account.id);
+    println!("POPUP done");
+}
+
 pub fn spawn(app: AppHandle) {
     let mode = std::env::var("RIBOX_PROBE").unwrap_or_default();
     thread::spawn(move || {
@@ -346,6 +442,7 @@ pub fn spawn(app: AppHandle) {
             "isolation" => isolation(&app),
             "flows" => flows(&app),
             "presets" => presets(&app),
+            "popups" => popups(&app),
             _ => {}
         }
         loop {
