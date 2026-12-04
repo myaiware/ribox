@@ -89,6 +89,12 @@ Not verified: a real sign-in, so whether Google blocks it ("This browser or app 
 - notify-rust on Linux uses its `d` feature (libdbus, already linked by tao) instead of zbus: 12 fewer crates (250 to 238)
 - Windows toasts: the page's title, the account name as the second line, the system sound unless the page asked for `silent` (a toast is silent unless a sound is named). Linux: `account: title` as the summary, the `suppress-sound` hint for `silent`
 
+## CI (written 2026-12-05, never run)
+
+- `.github/workflows/ci.yml`, on pushes to `main`, pull requests and by hand. Check job on `macos-latest`, `windows-latest` and `ubuntu-22.04`: `cargo fmt --check` (Linux only, formatting does not depend on the platform), clippy with and without `probe` (`-D warnings`, `--locked`) and `cargo test`
+- Bundle job, not on pull requests: `tauri-apps/tauri-action@v1` with the Tauri CLI pinned to 2.13.0 (without a `package.json` the action would install the newest 2.x), unsigned bundles kept as workflow artifacts. macOS builds arm64 only; signing, notarization and releases are the owner's
+- Action versions and inputs were read from each action's `action.yml` (checkout v7, setup-node v7, rust-cache v2, rust-toolchain, tauri-action v1) and the Linux packages from the Tauri docs. `actionlint` 1.7.12 (with shellcheck) reports no errors. Not verified: any run on GitHub, which needs a push
+
 ## Facts checked in the tauri 2.13.0 docs and source
 
 - No `notify-rust` (nor `tauri-plugin-notification`, which uses it) on macOS: mac-notification-sys 0.6.15 swaps `-[NSBundle bundleIdentifier]` for the main bundle in the whole process (`com.apple.Terminal` by default), and WebKit names the profile folder after that identifier (see above). The plugin also injects its own `window.Notification` into every webview
@@ -128,7 +134,7 @@ The owner asked for the remaining steps to run unattended, with every open quest
 - [x] 6. Notifications per account, camera and microphone (next step 5), from `docs/research/notifications.md`
 - [x] 6b. Delete profiles a failed removal left behind (seen in the notifications probe: removing an account seconds after it woke up still failed after 3 s of retries)
 - [x] 7. Linux build in Docker, Windows `cargo check`: both linted from macOS instead (Docker did not answer), the Linux build moves to CI
-- [ ] 8. CI workflow (next step 7), checked with actionlint
+- [x] 8. CI workflow (next step 7), checked with actionlint
 - [ ] 9. Fold the decisions below into this file, final report
 
 ## Decisions taken overnight (owner to confirm)
