@@ -10,6 +10,7 @@ mod badges;
 mod commands;
 mod links;
 mod menu;
+mod notify;
 #[cfg(feature = "probe")]
 mod probe;
 mod shell;
@@ -64,6 +65,7 @@ pub fn run() {
             if let Some(first) = first {
                 shell::activate(&window, &first)?;
             }
+            notify::init(app.handle());
             let resized = window.clone();
             window.on_window_event(move |event| {
                 if let WindowEvent::Resized(_) = event {

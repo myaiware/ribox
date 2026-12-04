@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSCameraUsageDescription</key>
+  <string>A site you added to Ribox wants to use the camera, for example for a video call.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>A site you added to Ribox wants to use the microphone, for example for a call.</string>
+</dict>
+</plist>

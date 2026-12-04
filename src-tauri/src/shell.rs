@@ -2,7 +2,7 @@ use std::{collections::HashMap, time::Instant};
 
 use serde::Serialize;
 use tauri::{
-    webview::{PageLoadEvent, WebviewBuilder},
+    webview::{PageLoadEvent, PermissionKind, PermissionResponse, WebviewBuilder},
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Webview, WebviewUrl, Window, Wry,
 };
 use url::Url;
@@ -11,7 +11,7 @@ use uuid::Uuid;
 use crate::{
     accounts::Account,
     badges::{self, Unread},
-    links, user_agent, Ribox,
+    links, notify, user_agent, Ribox,
 };
 
 pub const SIDEBAR: &str = "sidebar";
@@ -57,6 +57,13 @@ impl Shell {
 
     pub fn label(&self, id: Uuid) -> Option<&str> {
         self.labels.get(&id).map(String::as_str)
+    }
+
+    pub fn alive(&self) -> Vec<(Uuid, String)> {
+        self.labels
+            .iter()
+            .map(|(id, label)| (*id, label.clone()))
+            .collect()
     }
 
     fn label_for(&mut self, id: Uuid) -> String {
@@ -199,6 +206,8 @@ fn account_webview(
     let opener = app.clone();
     builder = builder
         .initialization_script(links::POPUP_CLOSE_JS)
+        .initialization_script_for_all_frames(notify::SHIM_JS)
+        .on_permission_request(|_, kind| permission(kind))
         .on_navigation(links::on_navigation)
         .on_new_window(move |url, features| links::on_new_window(&opener, url, features));
 
@@ -213,6 +222,19 @@ fn account_webview(
             discover_icon(webview, id);
         }
     }))
+}
+
+fn permission(kind: PermissionKind) -> PermissionResponse {
+    #[cfg(feature = "probe")]
+    if std::env::var_os("RIBOX_PROBE").is_some() {
+        println!("PERMISSION {kind}");
+        return PermissionResponse::Deny;
+    }
+    match kind {
+        // Pages get the Notification shim, so a native prompt would only duplicate it.
+        PermissionKind::Notifications => PermissionResponse::Deny,
+        _ => PermissionResponse::Default,
+    }
 }
 
 fn discover_icon(webview: Webview, id: Uuid) {

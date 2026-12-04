@@ -22,7 +22,9 @@ A desktop app with Singlebox-like features (many web apps and accounts in one wi
 - `src-tauri/src/menu.rs`: native context menu per account (reload, hibernate, mute, rename, colour, remove); on macOS an Accounts menu with Cmd+1..9, Ctrl+Tab, Ctrl+Shift+Tab, Cmd+N, Cmd+R
 - `src-tauri/src/links.rs`: a new window stays in Ribox (a Tauri window on the same profile) when it has a size, is blank, or goes to a sign-in host; other links, `mailto:` and `tel:` open in the system browser; other schemes are dropped. A blank popup that then loads a normal page is handed to the browser and closed. Popups relay `window.close()` through their title, because wry has no `webViewDidClose`
 - `src-tauri/src/badges.rs`: unread count from `on_document_title_changed`: a leading `(3)` or `[3]`, Gmail's `Inbox (3)`, or a leading `•`/`*` as a dot. Sidebar badge per account (grey when muted); app badge is the sum over unmuted accounts (`set_badge_label` on macOS, `set_badge_count` on Linux, a red dot `set_overlay_icon` on Windows)
-- `src-tauri/src/probe.rs` (`--features probe`): `RIBOX_PROBE=isolation`, `flows` (scripted add, rename, reorder, remove through the real IPC), `presets`, `popups` and `badges` (both need a local test page server, see the functions) or watch mode
+- `src-tauri/src/notify.rs` and `notify.js`: a script in every frame of an account page replaces `Notification` (permission `granted`), `ServiceWorkerRegistration.showNotification` and the `notifications` permission query. Frames forward to the top frame, Ribox drains its queue every 2 s with `eval_with_callback` (newest 3 per account per poll), drops muted accounts and shows a native notification: macOS `UNUserNotificationCenter` (app bundle only, one Notification Center stack per account through `threadIdentifier`), Windows and Linux `notify-rust`. A click switches to the account, focuses the window and fires the page's `click` handler. Without a bundle (`cargo run` on macOS) notifications are printed to stdout
+- Camera and microphone: `on_permission_request` keeps the engine's default (WebKit's prompt on macOS, WebView2's on Windows, deny on Linux) and denies native notifications, which the shim replaces. Usage strings in `src-tauri/Info.plist`, entitlements in `src-tauri/Entitlements.plist`
+- `src-tauri/src/probe.rs` (`--features probe`): `RIBOX_PROBE=isolation`, `flows` (scripted add, rename, reorder, remove through the real IPC), `presets`, `popups`, `badges` and `notifications` (the last three need a local test page server, see the functions), `native` (inside an app bundle) or watch mode
 - Verified: `cargo check`, `cargo clippy -- -D warnings` and `cargo fmt --check` pass on macOS arm64 (tauri 2.13.0, wry 0.58.2, tao 0.38.0); release binary 3.9 MB (binary only, not a bundle)
 - Not verified: the Linux and Windows `cfg` branches were never compiled
 
@@ -55,7 +57,24 @@ Not verified: a real sign-in, so whether Google blocks it ("This browser or app 
 - A muted account keeps its sidebar count but leaves the dock badge; removing the account clears it
 - Not verified: real titles of Gmail, WhatsApp, Messenger and the others once signed in; Linux and Windows badges
 
+## Notifications (verified 2026-12-05, macOS, `RIBOX_PROBE=notifications`)
+
+- In an account page: `Notification.permission` is `granted` and `navigator.permissions.query({name: 'notifications'})` resolves `granted`
+- Delivered with the account name: `new Notification` in the top frame, in a cross-origin frame (localhost inside 127.0.0.1), and `registration.showNotification` on a real service worker registration
+- A hidden account (`visibilityState` hidden) still delivers: a 60 s timer fired 188 ms late and reached Ribox 98 ms later. With the window minimized: 132 ms late, 1.3 s later. The screen was locked during the run
+- Ten notifications at once: the newest three are shown. A muted account: drained and dropped
+- Click (the click handler called directly, not a real OS click): the account becomes active, the page's `onclick` runs, a frame's notification gets its click back, an account put to sleep wakes up
+- A debug build registers the macOS delegate class, so objc2 checked its selectors against `UNUserNotificationCenterDelegate`
+- Outside an app bundle `UNUserNotificationCenter.current()` aborts with `bundleProxyForCurrentProcess is nil` (checked with a Swift test), hence the bundle check
+- In a hand-made `Ribox.app` (ad hoc signed, started with `open`, `RIBOX_PROBE=native`): the center loads, but `requestAuthorization` answers "Notifications are not allowed for this application" without a prompt and the status stays "not determined". To check with a signed build in `/Applications`, screen unlocked
+- The bundled app keeps profiles in `~/Library/WebKit/io.github.myaiware.ribox/WebsiteDataStore/<uuid>`, `cargo run` in `~/Library/WebKit/ribox/...`: sign-ins do not carry over between the two
+- `cargo build` embeds `src-tauri/Info.plist` into the binary (`launchctl plist __TEXT,__info_plist target/debug/ribox` shows the usage strings) and adds no `CFBundleIdentifier`, so dev profiles stay where they are
+- Not verified: `getUserMedia` stayed pending and the permission handler was never called (screen locked, WebKit may wait for a visible page); real notifications from signed-in services; native delivery and clicks on any OS; Windows and Linux
+- Not supported: notifications raised inside a service worker (push), which init scripts cannot reach; accounts asleep (above 5 alive) get none
+
 ## Facts checked in the tauri 2.13.0 docs and source
+
+- No `notify-rust` (nor `tauri-plugin-notification`, which uses it) on macOS: mac-notification-sys 0.6.15 swaps `-[NSBundle bundleIdentifier]` for the main bundle in the whole process (`com.apple.Terminal` by default), and WebKit names the profile folder after that identifier (see above). The plugin also injects its own `window.Notification` into every webview
 
 - `WebviewBuilder::profile_identifier([u8; 16])` isolates cookies, storage and cache. macOS and iOS: `WKWebsiteDataStore`, macOS 14+ only. Windows: WebView2 profile, runtime 101+. Linux and Android: unsupported
 - `data_store_identifier` is deprecated since 2.13.0 in favour of `profile_identifier`; `AppHandle::fetch_profile_identifiers` and `remove_profile` manage profiles
@@ -89,7 +108,8 @@ The owner asked for the remaining steps to run unattended, with every open quest
 - [ ] 3c. Task management helpers from that research that fit a small app (quick switcher first)
 - [x] 4. Popups and links (next step 3)
 - [x] 5. Unread badges (next step 4)
-- [ ] 6. Notifications per account, camera and microphone (next step 5), from `docs/research/notifications.md`
+- [x] 6. Notifications per account, camera and microphone (next step 5), from `docs/research/notifications.md`
+- [ ] 6b. Delete profiles a failed removal left behind (seen in the notifications probe: removing an account seconds after it woke up still failed after 3 s of retries)
 - [ ] 7. Linux build in Docker, Windows `cargo check`
 - [ ] 8. CI workflow (next step 7), checked with actionlint
 - [ ] 9. Fold the decisions below into this file, final report

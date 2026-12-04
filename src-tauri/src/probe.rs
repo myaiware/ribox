@@ -425,13 +425,7 @@ fn popups(app: &AppHandle) {
         eval(&page, "location.href")
     );
 
-    let _ = shell::hibernate(app, account.id);
-    let _ = app
-        .state::<Ribox>()
-        .store
-        .lock()
-        .unwrap()
-        .remove(account.id);
+    discard(app, account.id);
     println!("POPUP done");
 }
 
@@ -527,17 +521,221 @@ fn badges(app: &AppHandle) {
         dock_label(app)
     );
 
-    let _ = shell::hibernate(app, account.id);
-    let _ = app
-        .state::<Ribox>()
-        .store
-        .lock()
-        .unwrap()
-        .remove(account.id);
+    discard(app, account.id);
     crate::badges::refresh_app_badge(app);
     wait(1);
     println!("BADGE[removed] dock={}", dock_label(app));
     println!("BADGE done");
+}
+
+fn discard(app: &AppHandle, id: uuid::Uuid) {
+    let _ = shell::hibernate(app, id);
+    let _ = app.state::<Ribox>().store.lock().unwrap().remove(id);
+    if let Err(e) = tauri::async_runtime::block_on(crate::commands::remove_profile(app, id)) {
+        println!("PROBE test profile left on disk: {e}");
+    }
+}
+
+fn delivered(title: &str) -> Option<(uuid::Uuid, u64, String)> {
+    let delivered = crate::notify::DELIVERED.lock().unwrap();
+    let found = delivered.iter().rev().find(|d| d.title == title)?;
+    // Page bodies are "fired <ms>": split the delay into the page's timer and Ribox's polling.
+    let fired: Option<u128> = found
+        .body
+        .strip_prefix("fired ")
+        .and_then(|ms| ms.parse().ok());
+    let timing = match fired {
+        Some(fired) => format!(
+            "fired={fired} delivered={} poll_delay_ms={}",
+            found.at,
+            found.at.saturating_sub(fired)
+        ),
+        None => format!("delivered={}", found.at),
+    };
+    Some((found.account, found.page_id, timing))
+}
+
+fn timer_delay(title: &str, scheduled: u128) -> String {
+    let delivered = crate::notify::DELIVERED.lock().unwrap();
+    let Some(found) = delivered.iter().rev().find(|d| d.title == title) else {
+        return "not delivered".into();
+    };
+    let fired: u128 = found
+        .body
+        .strip_prefix("fired ")
+        .and_then(|ms| ms.parse().ok())
+        .unwrap_or_default();
+    format!(
+        "timer_late_ms={} poll_delay_ms={}",
+        fired.saturating_sub(scheduled),
+        found.at.saturating_sub(fired)
+    )
+}
+
+const NOTIFY_A: &str = "http://127.0.0.1:8765/notify-a.html";
+const NOTIFY_B: &str = "http://127.0.0.1:8765/notify-b.html";
+
+fn notifications(app: &AppHandle) {
+    let wait = |secs| thread::sleep(Duration::from_secs(secs));
+    wait(2);
+    #[cfg(target_os = "macos")]
+    println!(
+        "NOTIFY[delegate] registered {}",
+        crate::notify::register_delegate_class(app)
+    );
+    let (a, b) = {
+        let ribox = app.state::<Ribox>();
+        let mut store = ribox.store.lock().unwrap();
+        (
+            store
+                .add("Notify A", NOTIFY_A, "#1a73e8")
+                .expect("account A"),
+            store
+                .add("Notify B", NOTIFY_B, "#d93025")
+                .expect("account B"),
+        )
+    };
+    let window = app.get_window(MAIN_WINDOW).expect("main window");
+    let open = |account: &Account| {
+        if let Err(e) = shell::activate(&window, account) {
+            println!("NOTIFY open {} failed: {e}", account.name);
+        }
+    };
+    let active_is_a =
+        |app: &AppHandle| app.state::<Ribox>().shell.lock().unwrap().active() == Some(a.id);
+    let set_muted = |muted: bool| {
+        let patch = crate::accounts::AccountPatch {
+            muted: Some(muted),
+            ..Default::default()
+        };
+        let _ = app
+            .state::<Ribox>()
+            .store
+            .lock()
+            .unwrap()
+            .update(a.id, patch);
+    };
+    open(&b);
+    open(&a);
+    wait(3);
+    let Some(page) = shell::webview_of(app, a.id) else {
+        return println!("NOTIFY webview missing");
+    };
+    eval(&page, "permissionQuery()");
+    println!(
+        "NOTIFY[shim] {}",
+        eval(&page, "JSON.stringify({take: typeof __riboxTakeNotifications, permission: Notification.permission, name: Notification.name, results})")
+    );
+
+    eval(&page, "now('A visible')");
+    wait(3);
+    println!("NOTIFY[visible] {:?}", delivered("A visible"));
+
+    eval(&page, "frameNotify('A frame')");
+    wait(3);
+    println!("NOTIFY[frame] {:?}", delivered("A frame"));
+
+    eval(&page, "viaRegistration('A registration')");
+    wait(5);
+    println!(
+        "NOTIFY[registration] {:?} {}",
+        delivered("A registration"),
+        eval(&page, "JSON.stringify(results)")
+    );
+
+    eval(&page, "microphone()");
+    wait(2);
+    println!(
+        "NOTIFY[microphone] {}",
+        eval(&page, "JSON.stringify(results)")
+    );
+
+    eval(&page, "for (let i = 0; i < 10; i++) now('flood ' + i)");
+    wait(4);
+    let flood: Vec<String> = crate::notify::DELIVERED
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|d| d.title.starts_with("flood "))
+        .map(|d| d.title.clone())
+        .collect();
+    println!("NOTIFY[flood of 10] delivered {flood:?}");
+
+    let scheduled = crate::notify::now_ms() + 60_000;
+    eval(&page, "later(60000, 'A background')");
+    open(&b);
+    wait(2);
+    println!(
+        "NOTIFY[background] A is {}",
+        eval(
+            &page,
+            "document.visibilityState + ' hasFocus=' + document.hasFocus()"
+        )
+    );
+    wait(80);
+    println!(
+        "NOTIFY[background] {}",
+        timer_delay("A background", scheduled)
+    );
+
+    let scheduled = crate::notify::now_ms() + 60_000;
+    eval(&page, "later(60000, 'A minimized')");
+    let _ = window.minimize();
+    wait(2);
+    println!(
+        "NOTIFY[minimized] window minimized={:?} A is {}",
+        window.is_minimized(),
+        eval(&page, "document.visibilityState")
+    );
+    wait(80);
+    println!(
+        "NOTIFY[minimized] {}",
+        timer_delay("A minimized", scheduled)
+    );
+    let _ = window.unminimize();
+
+    set_muted(true);
+    eval(&page, "now('A muted')");
+    wait(4);
+    println!("NOTIFY[muted] {:?}", delivered("A muted"));
+    set_muted(false);
+
+    eval(&page, "now('A click'); frameNotify('A frame click')");
+    wait(4);
+    if let Some((account, page_id, _)) = delivered("A click") {
+        crate::notify::clicked(app, account, page_id);
+        wait(2);
+        println!(
+            "NOTIFY[click] active is A={} clicks={}",
+            active_is_a(app),
+            eval(&page, "JSON.stringify(clicks)")
+        );
+    }
+    open(&b);
+    if let Some((account, page_id, _)) = delivered("A frame click") {
+        crate::notify::clicked(app, account, page_id);
+        wait(2);
+        println!(
+            "NOTIFY[frame click] active is A={} clicks={}",
+            active_is_a(app),
+            eval(&page, "JSON.stringify(clicks)")
+        );
+    }
+    open(&b);
+    let _ = shell::hibernate(app, a.id);
+    if let Some((account, page_id, _)) = delivered("A visible") {
+        crate::notify::clicked(app, account, page_id);
+        wait(2);
+        let alive = app.state::<Ribox>().shell.lock().unwrap().is_alive(a.id);
+        println!(
+            "NOTIFY[click after hibernate] active is A={} alive={alive}",
+            active_is_a(app)
+        );
+    }
+
+    discard(app, a.id);
+    discard(app, b.id);
+    println!("NOTIFY done");
 }
 
 pub fn spawn(app: AppHandle) {
@@ -549,6 +747,12 @@ pub fn spawn(app: AppHandle) {
             "presets" => presets(&app),
             "popups" => popups(&app),
             "badges" => badges(&app),
+            "notifications" => notifications(&app),
+            #[cfg(target_os = "macos")]
+            "native" => {
+                thread::sleep(Duration::from_secs(3));
+                println!("NATIVE {}", crate::notify::probe_status());
+            }
             _ => {}
         }
         loop {

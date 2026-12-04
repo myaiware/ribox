@@ -105,16 +105,19 @@ pub async fn remove_account(window: Window, id: Uuid) -> Result<(), String> {
     remove_profile(&app, id).await
 }
 
+// A webview created moments ago can hold its profile for several seconds after closing.
+const PROFILE_REMOVAL_TRIES: u32 = 20;
+const PROFILE_REMOVAL_PAUSE: Duration = Duration::from_millis(500);
+
 #[cfg(any(target_os = "macos", target_os = "windows"))]
-async fn remove_profile(app: &AppHandle, id: Uuid) -> Result<(), String> {
-    // Closing a webview is asynchronous, so the profile can still be in use for a moment.
+pub(crate) async fn remove_profile(app: &AppHandle, id: Uuid) -> Result<(), String> {
     let mut last_error = String::new();
-    for _ in 0..10 {
+    for _ in 0..PROFILE_REMOVAL_TRIES {
         match app.remove_profile(*id.as_bytes()).await {
             Ok(()) => return Ok(()),
             Err(e) => last_error = e.to_string(),
         }
-        tokio_sleep(Duration::from_millis(300)).await;
+        tokio_sleep(PROFILE_REMOVAL_PAUSE).await;
     }
     Err(format!(
         "account removed, but its browsing data was not deleted: {last_error}"
@@ -122,16 +125,16 @@ async fn remove_profile(app: &AppHandle, id: Uuid) -> Result<(), String> {
 }
 
 #[cfg(target_os = "linux")]
-async fn remove_profile(app: &AppHandle, id: Uuid) -> Result<(), String> {
+pub(crate) async fn remove_profile(app: &AppHandle, id: Uuid) -> Result<(), String> {
     let dir = shell::profile_dir(app, id).map_err(|e| e.to_string())?;
     let mut last_error = String::new();
-    for _ in 0..10 {
+    for _ in 0..PROFILE_REMOVAL_TRIES {
         match std::fs::remove_dir_all(&dir) {
             Ok(()) => return Ok(()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(e) => last_error = e.to_string(),
         }
-        tokio_sleep(Duration::from_millis(300)).await;
+        tokio_sleep(PROFILE_REMOVAL_PAUSE).await;
     }
     Err(format!(
         "account removed, but its browsing data was not deleted: {last_error}"
