@@ -1,2 +1,2 @@
 # ribox
-A fast, featherweight multi-account workspace &amp; messenger browser written in Rust.
+All your web apps in one box - rewritten in Rust for your RAM's sanity.
