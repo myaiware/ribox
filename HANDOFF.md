@@ -70,7 +70,7 @@ The owner asked for the remaining steps to run unattended, with every open quest
 - [x] 1. Step 1 checks above, Safari UA on macOS, probe behind `--features probe`
 - [x] 2. Bundle identifier (webview labels move to item 3, which rewrites that code)
 - [x] 3. Persist accounts (next step 2) and the sidebar (next step 6), styled from `docs/research/ui.md`
-- [ ] 3b. Presets the owner asked for (messaging, tasks, mail, ...): check each URL in WKWebView, notes in `docs/research/presets.md`
+- [x] 3b. Presets the owner asked for (messaging, tasks, mail, ...): check each URL in WKWebView, notes in `docs/research/presets.md`
 - [ ] 3c. Task management helpers from that research that fit a small app (quick switcher first)
 - [ ] 4. Popups and links (next step 3)
 - [ ] 5. Unread badges (next step 4)

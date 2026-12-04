@@ -275,12 +275,77 @@ fn flows(app: &AppHandle) {
     }
 }
 
+const PRESET_JS: &str = r#"(() => { try {
+  const text = document.body ? document.body.innerText.replace(/\s+/g, ' ') : '';
+  const warn = text.match(/[^.!?]{0,80}(not supported|unsupported|update your browser|upgrade your browser|supported browser|switch to|use (google )?chrome|isn.t supported|doesn.t support)[^.!?]{0,80}/i);
+  return JSON.stringify({
+    href: location.origin + location.pathname,
+    title: document.title.slice(0, 80),
+    warn: warn ? warn[0].trim().slice(0, 200) : null,
+    textLength: text.length,
+    notification: typeof Notification,
+  });
+} catch (e) { return 'ERR ' + e; } })()"#;
+
+fn preset_urls() -> Vec<(String, String)> {
+    include_str!("../../ui/presets.js")
+        .lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            let parts: Vec<&str> = line.split('"').collect();
+            (line.starts_with("[\"") && parts.len() >= 4)
+                .then(|| (parts[1].to_string(), parts[3].to_string()))
+        })
+        .collect()
+}
+
+fn presets(app: &AppHandle) {
+    use tauri::{webview::WebviewBuilder, WebviewUrl};
+
+    thread::sleep(Duration::from_secs(2));
+    let window = app.get_window(MAIN_WINDOW).expect("main window");
+    let Ok((position, size)) = shell::content_area(&window) else {
+        return;
+    };
+    let mut builder = WebviewBuilder::new(
+        "preset-check",
+        WebviewUrl::External("about:blank".parse().expect("url")),
+    )
+    .incognito(true);
+    if let Some(user_agent) = crate::user_agent::default() {
+        builder = builder.user_agent(user_agent);
+    }
+    let webview = match window.add_child(builder, position, size) {
+        Ok(webview) => webview,
+        Err(e) => return println!("PRESET webview failed: {e}"),
+    };
+    let urls = match std::env::var("RIBOX_PROBE_URLS") {
+        Ok(list) => list
+            .split_whitespace()
+            .map(|url| ("custom".to_string(), url.to_string()))
+            .collect(),
+        Err(_) => preset_urls(),
+    };
+    for (name, url) in urls {
+        let Ok(parsed) = url.parse() else { continue };
+        if let Err(e) = webview.navigate(parsed) {
+            println!("PRESET {name} | {url} | navigate error {e}");
+            continue;
+        }
+        thread::sleep(Duration::from_secs(8));
+        println!("PRESET {name} | {url} | {}", eval(&webview, PRESET_JS));
+    }
+    println!("PRESET done");
+    let _ = webview.close();
+}
+
 pub fn spawn(app: AppHandle) {
     let mode = std::env::var("RIBOX_PROBE").unwrap_or_default();
     thread::spawn(move || {
         match mode.as_str() {
             "isolation" => isolation(&app),
             "flows" => flows(&app),
+            "presets" => presets(&app),
             _ => {}
         }
         loop {

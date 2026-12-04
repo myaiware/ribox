@@ -101,6 +101,18 @@ pub struct StateView {
     active: Option<Uuid>,
 }
 
+fn display_host(url: &Url) -> String {
+    let continued = url
+        .query_pairs()
+        .find(|(key, _)| key == "continue")
+        .and_then(|(_, value)| Url::parse(&value).ok());
+    let shown = match (url.host_str(), &continued) {
+        (Some("accounts.google.com"), Some(next)) => next,
+        _ => url,
+    };
+    shown.host_str().unwrap_or_default().to_string()
+}
+
 pub fn state_view(app: &AppHandle) -> StateView {
     let ribox = app.state::<Ribox>();
     let store = ribox.store.lock().unwrap();
@@ -112,7 +124,7 @@ pub fn state_view(app: &AppHandle) -> StateView {
             .map(|a| AccountView {
                 id: a.id,
                 name: a.name.clone(),
-                host: a.url.host_str().unwrap_or_default().to_string(),
+                host: display_host(&a.url),
                 color: a.color.clone(),
                 muted: a.muted,
                 icon: a.icon.clone(),
@@ -345,6 +357,14 @@ mod tests {
         assert!(!shell.is_alive(ids[0]));
         assert!(shell.is_alive(newest));
         assert_eq!(shell.active(), Some(newest));
+    }
+
+    #[test]
+    fn shows_the_service_host_behind_a_google_sign_in_url() {
+        let url = Url::parse("https://accounts.google.com/ServiceLogin?service=cl&continue=https://calendar.google.com/calendar/r").unwrap();
+        assert_eq!(display_host(&url), "calendar.google.com");
+        let plain = Url::parse("https://app.todoist.com/").unwrap();
+        assert_eq!(display_host(&plain), "app.todoist.com");
     }
 
     #[test]
