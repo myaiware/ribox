@@ -16,11 +16,14 @@ const fields = {
   swatches: $("swatches"), error: $("error"), cancel: $("cancel"), confirm: $("confirm"),
 };
 
+const switcher = { section: $("switcher"), input: $("switch-search"), list: $("switch-list") };
+
 let state = { accounts: [], active: null };
 let mode = null;
 let chosenColor = PALETTE[0];
 let suppressClick = false;
 let drag = null;
+let switchIndex = 0;
 
 function initials(name) {
   const words = name.trim().split(/\s+/).filter(Boolean);
@@ -32,6 +35,7 @@ function describe(account) {
   const parts = [account.name, account.host];
   if (account.unread) parts.push(account.unread === "dot" ? "unread" : `${account.unread} unread`);
   if (account.muted) parts.push("muted");
+  if (account.keepAwake) parts.push("kept awake");
   if (!account.alive) parts.push("sleeping");
   return parts.join(", ");
 }
@@ -166,7 +170,10 @@ list.addEventListener("keydown", (event) => {
 
 document.addEventListener("keydown", (event) => {
   if (IS_MAC || dialog.open) return;
-  if (event.ctrlKey && /^[1-9]$/.test(event.key)) {
+  if (event.ctrlKey && event.key.toLowerCase() === "t") {
+    event.preventDefault();
+    openDialog("switch");
+  } else if (event.ctrlKey && /^[1-9]$/.test(event.key)) {
     event.preventDefault();
     const index = Number(event.key) - 1;
     const account = index === 8 ? state.accounts.at(-1) : state.accounts[index];
@@ -308,12 +315,124 @@ fields.search.addEventListener("input", () => {
   renderPresets(value);
 });
 
-async function openDialog(kind, id) {
+// Unread accounts first when nothing is typed, then name prefix, name and host matches.
+function switchMatches() {
+  const q = switcher.input.value.trim().toLowerCase();
+  const unread = (a) => (a.muted ? 0 : typeof a.unread === "number" ? 2 : a.unread ? 1 : 0);
+  const score = (a) => {
+    if (!q) return -unread(a);
+    const name = a.name.toLowerCase();
+    if (name.startsWith(q)) return 0;
+    if (name.includes(q)) return 1;
+    return a.host.toLowerCase().includes(q) ? 2 : null;
+  };
+  return state.accounts
+    .map((account, order) => ({ account, order, score: score(account) }))
+    .filter((match) => match.score !== null)
+    .sort((x, y) => x.score - y.score || x.order - y.order)
+    .map((match) => match.account);
+}
+
+function switchRow(account) {
+  const row = document.createElement("li");
+  row.className = "switch-row";
+  row.setAttribute("role", "option");
+  row.setAttribute("aria-label", describe(account));
+  row.dataset.account = account.id;
+  row.style.setProperty("--account", account.color);
+  row.classList.toggle("sleeping", !account.alive);
+  row.classList.toggle("muted", account.muted);
+  const mini = document.createElement("span");
+  mini.className = "mini";
+  mini.textContent = initials(account.name);
+  const text = document.createElement("span");
+  text.className = "switch-name";
+  const name = document.createElement("span");
+  name.textContent = account.name;
+  const host = document.createElement("span");
+  host.className = "switch-host";
+  host.textContent = account.host;
+  text.append(name, host);
+  row.append(mini, text);
+  if (account.unread) {
+    const count = document.createElement("span");
+    count.className = account.unread === "dot" ? "count dot" : "count";
+    count.textContent = account.unread === "dot" ? "" : account.unread > 99 ? "99+" : String(account.unread);
+    row.append(count);
+  }
+  if (account.id === state.active || !account.alive) {
+    const note = document.createElement("span");
+    note.className = "note";
+    note.textContent = account.id === state.active ? "Current" : "Sleeping";
+    row.append(note);
+  }
+  return row;
+}
+
+function renderSwitcher() {
+  const query = switcher.input.value.trim();
+  const rows = switchMatches().map(switchRow);
+  const add = document.createElement("li");
+  add.className = "switch-row switch-add";
+  add.setAttribute("role", "option");
+  add.dataset.add = query;
+  const plus = document.createElement("span");
+  plus.className = "mini";
+  plus.textContent = "+";
+  const label = document.createElement("span");
+  label.className = "switch-name";
+  label.textContent = query ? `Add "${query}"…` : "Add an app…";
+  add.append(plus, label);
+  rows.push(add);
+  switchIndex = Math.max(0, Math.min(switchIndex, rows.length - 1));
+  rows.forEach((row, i) => {
+    row.id = `switch-${i}`;
+    row.setAttribute("aria-selected", String(i === switchIndex));
+  });
+  switcher.list.replaceChildren(...rows);
+  switcher.input.setAttribute("aria-activedescendant", `switch-${switchIndex}`);
+  rows[switchIndex].scrollIntoView({ block: "nearest" });
+}
+
+function chooseSwitch(index = switchIndex) {
+  const row = switcher.list.children[index];
+  if (!row) return;
+  if (row.dataset.add !== undefined) {
+    openDialog("add", null, row.dataset.add);
+    return;
+  }
+  // Switch while the overlay still hides account pages, then closing it shows the new one.
+  invoke("switch_account", { id: row.dataset.account })
+    .then(() => dialog.close())
+    .catch(showError);
+}
+
+switcher.input.addEventListener("input", () => {
+  switchIndex = 0;
+  renderSwitcher();
+});
+
+switcher.input.addEventListener("keydown", (event) => {
+  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+  event.preventDefault();
+  const count = switcher.list.children.length;
+  switchIndex = (switchIndex + (event.key === "ArrowDown" ? 1 : -1) + count) % count;
+  renderSwitcher();
+});
+
+switcher.list.addEventListener("click", (event) => {
+  const row = event.target.closest(".switch-row");
+  if (row) chooseSwitch([...switcher.list.children].indexOf(row));
+});
+
+async function openDialog(kind, id, query = "") {
   const account = state.accounts.find((a) => a.id === id);
-  if (kind !== "add" && !account) return;
+  if (kind !== "add" && kind !== "switch" && !account) return;
   mode = { kind, id };
   const first = !state.accounts.length;
   const show = (el, visible) => (el.hidden = !visible);
+  show(switcher.section, kind === "switch");
+  show($("actions"), kind !== "switch");
   show(fields.presets, kind === "add");
   show(fields.name, kind === "add" || kind === "rename");
   show(fields.url, kind === "add");
@@ -322,15 +441,21 @@ async function openDialog(kind, id) {
   fields.error.textContent = "";
   fields.confirm.className = kind === "remove" ? "danger" : "primary";
 
-  if (kind === "add") {
+  if (kind === "switch") {
+    fields.title.textContent = "Switch account";
+    fields.text.textContent = "";
+    switcher.input.value = "";
+    switchIndex = 0;
+    renderSwitcher();
+  } else if (kind === "add") {
     fields.title.textContent = first ? "Add your first app" : "Add an app";
     fields.text.textContent = "Pick a preset or paste any web address. Add the same app twice for a second account.";
     fields.confirm.textContent = "Add";
     $("name").value = "";
     $("url").value = "";
-    fields.search.value = "";
+    fields.search.value = query;
     chosenColor = nextColor();
-    renderPresets();
+    renderPresets(query);
   } else if (kind === "rename") {
     fields.title.textContent = "Rename";
     fields.text.textContent = account.host;
@@ -350,7 +475,10 @@ async function openDialog(kind, id) {
 
   await invoke("set_overlay", { open: true }).catch(showError);
   if (!dialog.open) dialog.showModal();
-  const focusTarget = { add: fields.search, rename: $("name"), color: fields.swatches.querySelector("[aria-pressed=true]"), remove: fields.cancel }[kind];
+  const focusTarget = {
+    switch: switcher.input, add: fields.search, rename: $("name"),
+    color: fields.swatches.querySelector("[aria-pressed=true]"), remove: fields.cancel,
+  }[kind];
   focusTarget?.focus();
 }
 
@@ -369,6 +497,10 @@ form.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (!mode) return;
   const { kind, id } = mode;
+  if (kind === "switch") {
+    chooseSwitch();
+    return;
+  }
   fields.error.textContent = "";
   try {
     if (kind === "add") {
@@ -393,10 +525,13 @@ form.addEventListener("submit", async (event) => {
 });
 
 $("add").addEventListener("click", () => openDialog("add"));
+$("find").addEventListener("click", () => openDialog("switch"));
+$("find").title = IS_MAC ? "Switch account (⌘T)" : "Switch account (Ctrl+T)";
 
 listen("state", (event) => {
   state = event.payload;
   render();
+  if (mode?.kind === "switch") renderSwitcher();
 });
 listen("dialog", (event) => openDialog(event.payload.kind, event.payload.id));
 refresh().catch(showError);

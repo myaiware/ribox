@@ -738,6 +738,148 @@ fn notifications(app: &AppHandle) {
     println!("NOTIFY done");
 }
 
+const SWITCH_ROWS_JS: &str = "JSON.stringify([...document.querySelectorAll('#switch-list .switch-row')].map(r => r.querySelector('.switch-name').innerText.replace(/\\n/g, ' / ') + (r.getAttribute('aria-selected') === 'true' ? ' [selected]' : '')))";
+
+fn switcher(app: &AppHandle) {
+    let wait = |secs| thread::sleep(Duration::from_secs(secs));
+    wait(2);
+    let add = |name: &str, url: &str| {
+        app.state::<Ribox>()
+            .store
+            .lock()
+            .unwrap()
+            .add(name, url, "#4a5568")
+            .expect("test account")
+    };
+    let alpha = add("Alpha", "http://127.0.0.1:8765/badge-test.html");
+    let beta = add("Beta", NOTIFY_B);
+    let gamma = add("Gamma Mail", NOTIFY_B);
+    let window = app.get_window(MAIN_WINDOW).expect("main window");
+    let open = |account: &Account| {
+        if let Err(e) = shell::activate(&window, account) {
+            println!("SWITCH open {} failed: {e}", account.name);
+        }
+    };
+    let active = |app: &AppHandle| {
+        let ribox = app.state::<Ribox>();
+        let id = ribox.shell.lock().unwrap().active();
+        let store = ribox.store.lock().unwrap();
+        id.and_then(|id| store.get(id).map(|a| a.name.clone()))
+            .unwrap_or_default()
+    };
+    let alive = |app: &AppHandle, id| app.state::<Ribox>().shell.lock().unwrap().is_alive(id);
+    let Some(sidebar) = app.get_webview(shell::SIDEBAR) else {
+        return println!("SWITCH sidebar missing");
+    };
+    let width = |sidebar: &Webview| {
+        sidebar
+            .size()
+            .map(|s| {
+                s.to_logical::<f64>(window.scale_factor().unwrap_or(1.0))
+                    .width
+            })
+            .unwrap_or_default()
+    };
+
+    open(&alpha);
+    wait(3);
+    if let Some(page) = shell::webview_of(app, alpha.id) {
+        eval(&page, "setTitle('(3) Alpha')");
+    }
+    open(&beta);
+    wait(2);
+    eval(&sidebar, "openDialog('switch'); 'ok'");
+    wait(1);
+    println!(
+        "SWITCH[open] rows={} sidebar_width={}",
+        eval(&sidebar, SWITCH_ROWS_JS),
+        width(&sidebar)
+    );
+    eval(
+        &sidebar,
+        "switcher.input.value = 'gam'; switcher.input.dispatchEvent(new Event('input')); 'ok'",
+    );
+    println!("SWITCH[query gam] rows={}", eval(&sidebar, SWITCH_ROWS_JS));
+    eval(
+        &sidebar,
+        "switcher.input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown' })); 'ok'",
+    );
+    println!("SWITCH[arrow down] rows={}", eval(&sidebar, SWITCH_ROWS_JS));
+    eval(&sidebar, "form.requestSubmit(); 'ok'");
+    wait(1);
+    println!(
+        "SWITCH[enter on the add row] dialog={} search={}",
+        eval(&sidebar, "mode && mode.kind"),
+        eval(&sidebar, "fields.search.value")
+    );
+    eval(&sidebar, "openDialog('switch'); 'ok'");
+    wait(1);
+    eval(&sidebar, "switcher.input.value = 'gamma'; switcher.input.dispatchEvent(new Event('input')); form.requestSubmit(); 'ok'");
+    wait(2);
+    println!(
+        "SWITCH[enter on Gamma] active={} dialog_open={} sidebar_width={}",
+        active(app),
+        eval(&sidebar, "dialog.open"),
+        width(&sidebar)
+    );
+
+    let toggle = |account: &Account| {
+        crate::menu::handle(
+            app,
+            tauri::menu::MenuEvent {
+                id: tauri::menu::MenuId::new(format!("awake:{}", account.id)),
+            },
+        );
+    };
+    toggle(&gamma);
+    wait(1);
+    let extra: Vec<Account> = (0..6)
+        .map(|i| add(&format!("Extra {i}"), NOTIFY_B))
+        .collect();
+    for account in &extra {
+        open(account);
+        wait(1);
+    }
+    let state = serde_json::to_value(shell::state_view(app)).unwrap_or_default();
+    let kept: Vec<String> = state["accounts"]
+        .as_array()
+        .map(|accounts| {
+            accounts
+                .iter()
+                .filter(|a| a["keepAwake"] == true)
+                .map(|a| a["name"].to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    println!(
+        "AWAKE[after 6 more visits] kept_awake={kept:?} gamma_alive={} alpha_alive={} beta_alive={} extra_alive={:?} active={}",
+        alive(app, gamma.id),
+        alive(app, alpha.id),
+        alive(app, beta.id),
+        extra.iter().map(|a| alive(app, a.id)).collect::<Vec<_>>(),
+        active(app)
+    );
+    toggle(&alpha);
+    wait(3);
+    let woken = shell::webview_of(app, alpha.id);
+    println!(
+        "AWAKE[keep awake on a sleeping account] alpha_alive={} active={} alpha_page={} alpha_x={:?}",
+        alive(app, alpha.id),
+        active(app),
+        woken
+            .as_ref()
+            .map(|w| eval(w, "document.visibilityState + ' ' + document.title"))
+            .unwrap_or_default(),
+        woken.and_then(|w| w.position().ok()).map(|p| p.to_logical::<f64>(window.scale_factor().unwrap_or(1.0)).x)
+    );
+
+    for account in [&alpha, &beta, &gamma].into_iter().chain(&extra) {
+        discard(app, account.id);
+    }
+    shell::emit_state(app);
+    println!("SWITCH done");
+}
+
 pub fn spawn(app: AppHandle) {
     let mode = std::env::var("RIBOX_PROBE").unwrap_or_default();
     thread::spawn(move || {
@@ -748,6 +890,7 @@ pub fn spawn(app: AppHandle) {
             "popups" => popups(&app),
             "badges" => badges(&app),
             "notifications" => notifications(&app),
+            "switcher" => switcher(&app),
             #[cfg(target_os = "macos")]
             "native" => {
                 thread::sleep(Duration::from_secs(3));

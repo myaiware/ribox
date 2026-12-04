@@ -17,7 +17,8 @@ A desktop app with Singlebox-like features (many web apps and accounts in one wi
 - Stack: Tauri `=2.13.0` (pinned: `unstable` APIs are outside semver, `tauri 3.0.0-alpha` exists on crates.io), system webviews (WKWebView, WebView2, WebKitGTK)
 - `ui/`: plain HTML/CSS/JS sidebar, no Node and no framework (`index.html`, `sidebar.css`, `sidebar.js`, `presets.js`). Dialogs need more than 64 px, so the sidebar webview grows to the full window (`set_overlay`) and the active account is hidden while one is open
 - `src-tauri/src/accounts.rs`: accounts in `<app data dir>/accounts.json` (atomic write, a corrupt file is moved aside), validation of name, http(s) URL and colour
-- `src-tauri/src/shell.rs`: one child webview per account, hidden when inactive, the least recently used closed above `MAX_ALIVE = 5` (shown as sleeping), favicon read from the page after load, labels `acc-<n>` per session so pages never see the account id
+- `src-tauri/src/shell.rs`: one child webview per account, hidden when inactive, the least recently used closed above `MAX_ALIVE = 5` (shown as sleeping), favicon read from the page after load, labels `acc-<n>` per session so pages never see the account id. Accounts marked "Keep Awake for Notifications" (context menu) never sleep, do not count against the limit and load in the background at startup
+- Quick switcher: Cmd+T (Accounts menu on macOS), Ctrl+T while the sidebar has focus elsewhere, or the search tile in the rail. Unread accounts first, then name and host matches; the last row adds an app with the typed text as the preset search. Cmd+T because browsers reserve it, so web apps leave it free (Slack, Discord, Linear, Notion and GitHub all use Cmd+K)
 - `src-tauri/src/commands.rs`: async commands for the sidebar (switch, add, update, reorder, reload, remove with profile deletion, native context menu, overlay)
 - `src-tauri/src/profiles.rs`: deletes an account's profile, retrying for 10 s because a webview that just closed can still hold it. At startup it also deletes profiles that belong to no account, but only when `accounts.json` was read (never on a first run or after a corrupt file was moved aside). Verified on macOS: the sweep deleted the five profiles earlier probes had left and kept the account's; removing an account seconds after it woke up now deletes its profile (it failed with 3 s of retries)
 - `src-tauri/src/menu.rs`: native context menu per account (reload, hibernate, mute, rename, colour, remove); on macOS an Accounts menu with Cmd+1..9, Ctrl+Tab, Ctrl+Shift+Tab, Cmd+N, Cmd+R
@@ -73,6 +74,13 @@ Not verified: a real sign-in, so whether Google blocks it ("This browser or app 
 - Not verified: `getUserMedia` stayed pending and the permission handler was never called (screen locked, WebKit may wait for a visible page); real notifications from signed-in services; native delivery and clicks on any OS; Windows and Linux
 - Not supported: notifications raised inside a service worker (push), which init scripts cannot reach; accounts asleep (above 5 alive) get none
 
+## Switcher and keep awake (verified 2026-12-05, macOS, `RIBOX_PROBE=switcher`)
+
+- The switcher opens over the full window, lists the account with 3 unread first, filters `gam` to "Gamma Mail" plus `Add "gam"…`, moves with the arrow keys, and Enter on the add row opens the add dialog with `gam` in the preset search
+- Enter on a match switches to it and closes the overlay (sidebar back to 64 px)
+- Keep awake, set through the real menu handler: after visiting six more accounts the kept account is still loaded while the oldest others sleep (five stay loaded besides it). Turning it on for a sleeping account loads it in the background, hidden, at the content position, without switching to it
+- Not verified: the Cmd+T accelerator and the context menu by hand (the screen was locked), Windows and Linux
+
 ## Facts checked in the tauri 2.13.0 docs and source
 
 - No `notify-rust` (nor `tauri-plugin-notification`, which uses it) on macOS: mac-notification-sys 0.6.15 swaps `-[NSBundle bundleIdentifier]` for the main bundle in the whole process (`com.apple.Terminal` by default), and WebKit names the profile folder after that identifier (see above). The plugin also injects its own `window.Notification` into every webview
@@ -106,7 +114,7 @@ The owner asked for the remaining steps to run unattended, with every open quest
 - [x] 2. Bundle identifier (webview labels move to item 3, which rewrites that code)
 - [x] 3. Persist accounts (next step 2) and the sidebar (next step 6), styled from `docs/research/ui.md`
 - [x] 3b. Presets the owner asked for (messaging, tasks, mail, ...): check each URL in WKWebView, notes in `docs/research/presets.md`
-- [ ] 3c. Task management helpers from that research that fit a small app (quick switcher first)
+- [x] 3c. Task management helpers from that research that fit a small app (quick switcher first)
 - [x] 4. Popups and links (next step 3)
 - [x] 5. Unread badges (next step 4)
 - [x] 6. Notifications per account, camera and microphone (next step 5), from `docs/research/notifications.md`

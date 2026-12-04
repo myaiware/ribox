@@ -9,6 +9,9 @@
 <body>
 <nav class="rail" aria-label="Accounts">
   <div id="accounts" class="accounts" role="tablist" aria-orientation="vertical"></div>
+  <button id="find" class="find" type="button" aria-label="Switch account">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>
+  </button>
   <button id="add" class="add" type="button" title="Add app" aria-label="Add app">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
   </button>
@@ -19,6 +22,12 @@
   <form id="form" method="dialog">
     <h1 id="dialog-title"></h1>
     <p id="dialog-text" class="muted"></p>
+
+    <section id="switcher" class="switcher">
+      <input id="switch-search" type="search" placeholder="Search accounts" aria-label="Search accounts" autocomplete="off"
+        role="combobox" aria-expanded="true" aria-controls="switch-list" aria-autocomplete="list">
+      <ul id="switch-list" class="switch-list" role="listbox" aria-label="Accounts"></ul>
+    </section>
 
     <section id="presets-section" class="presets-section">
       <input id="search" type="search" placeholder="Search apps" aria-label="Search apps" autocomplete="off">
@@ -37,7 +46,7 @@
     </fieldset>
     <p id="error" class="error" role="alert"></p>
 
-    <menu class="actions">
+    <menu id="actions" class="actions">
       <button id="cancel" type="button" value="cancel">Cancel</button>
       <button id="confirm" type="submit" value="confirm" class="primary"></button>
     </menu>

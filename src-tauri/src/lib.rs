@@ -44,6 +44,12 @@ pub fn run() {
         .setup(|app| {
             let store = Store::load(app.path().app_data_dir()?.join("accounts.json"));
             let first = store.accounts().first().cloned();
+            let awake: Vec<_> = store
+                .accounts()
+                .iter()
+                .filter(|a| a.keep_awake)
+                .cloned()
+                .collect();
             app.manage(Ribox {
                 store: Mutex::new(store),
                 shell: Mutex::default(),
@@ -65,6 +71,11 @@ pub fn run() {
             )?;
             if let Some(first) = first {
                 shell::activate(&window, &first)?;
+            }
+            for account in &awake {
+                if let Err(e) = shell::wake(&window, account) {
+                    eprintln!("could not load {}: {e}", account.name);
+                }
             }
             notify::init(app.handle());
             tauri::async_runtime::spawn(profiles::remove_orphans(app.handle().clone()));

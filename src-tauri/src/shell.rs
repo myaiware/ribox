@@ -77,17 +77,25 @@ impl Shell {
         label
     }
 
-    fn touch(&mut self, id: Uuid) -> Vec<String> {
+    // Accounts kept awake never sleep and do not count against MAX_ALIVE.
+    fn touch(&mut self, id: Uuid, awake: &[Uuid]) -> Vec<String> {
         self.active = Some(id);
         self.used.insert(id, Instant::now());
         let mut evicted = Vec::new();
-        while self.labels.len() > MAX_ALIVE {
-            let oldest = self
+        loop {
+            let sleepable: Vec<Uuid> = self
                 .labels
                 .keys()
-                .filter(|other| **other != id)
-                .min_by_key(|other| self.used.get(*other).copied())
-                .copied();
+                .filter(|other| !awake.contains(other))
+                .copied()
+                .collect();
+            if sleepable.len() <= MAX_ALIVE {
+                break;
+            }
+            let oldest = sleepable
+                .into_iter()
+                .filter(|other| *other != id)
+                .min_by_key(|other| self.used.get(other).copied());
             let Some(oldest) = oldest else { break };
             evicted.extend(self.forget(oldest));
         }
@@ -111,6 +119,7 @@ pub struct AccountView {
     host: String,
     color: String,
     muted: bool,
+    keep_awake: bool,
     icon: Option<Url>,
     alive: bool,
     unread: Unread,
@@ -148,6 +157,7 @@ pub fn state_view(app: &AppHandle) -> StateView {
                 host: display_host(&a.url),
                 color: a.color.clone(),
                 muted: a.muted,
+                keep_awake: a.keep_awake,
                 icon: a.icon.clone(),
                 alive: shell.is_alive(a.id),
                 unread: shell.unread(a.id),
@@ -260,13 +270,25 @@ fn account_webviews(app: &AppHandle) -> impl Iterator<Item = (String, Webview)> 
         .filter(|(label, _)| label.starts_with(ACCOUNT_PREFIX))
 }
 
+fn kept_awake(app: &AppHandle) -> Vec<Uuid> {
+    let ribox = app.state::<Ribox>();
+    let store = ribox.store.lock().unwrap();
+    store
+        .accounts()
+        .iter()
+        .filter(|a| a.keep_awake)
+        .map(|a| a.id)
+        .collect()
+}
+
 pub fn activate(window: &Window, account: &Account) -> tauri::Result<()> {
     let app = window.app_handle();
     let ribox = app.state::<Ribox>();
+    let awake = kept_awake(app);
     let (label, evicted, overlay) = {
         let mut shell = ribox.shell.lock().unwrap();
         let label = shell.label_for(account.id);
-        let evicted = shell.touch(account.id);
+        let evicted = shell.touch(account.id, &awake);
         (label, evicted, shell.overlay)
     };
 
@@ -299,6 +321,40 @@ pub fn activate(window: &Window, account: &Account) -> tauri::Result<()> {
         webview.show()?;
         webview.set_focus()?;
     }
+    emit_state(app);
+    Ok(())
+}
+
+// Loads an account in the background so it can notify, without switching to it.
+pub fn wake(window: &Window, account: &Account) -> tauri::Result<()> {
+    let app = window.app_handle();
+    let ribox = app.state::<Ribox>();
+    let label = {
+        let mut shell = ribox.shell.lock().unwrap();
+        if shell.is_alive(account.id) {
+            return Ok(());
+        }
+        shell.label_for(account.id)
+    };
+    let (position, size) = content_area(window)?;
+    // Child webviews cannot start hidden, so this one starts off screen.
+    let off_screen = LogicalPosition::new(-(size.width + SIDEBAR_WIDTH) * 2.0, 0.0);
+    let created = account_webview(app, account, &label)
+        .map(|builder| builder.focused(false))
+        .and_then(|builder| window.add_child(builder, off_screen, size));
+    let webview = match created {
+        Ok(webview) => webview,
+        Err(e) => {
+            app.state::<Ribox>()
+                .shell
+                .lock()
+                .unwrap()
+                .forget(account.id);
+            return Err(e);
+        }
+    };
+    webview.hide()?;
+    webview.set_position(position)?;
     emit_state(app);
     Ok(())
 }
@@ -387,15 +443,34 @@ mod tests {
         let ids: Vec<Uuid> = (0..=MAX_ALIVE).map(|_| Uuid::new_v4()).collect();
         for id in &ids[..MAX_ALIVE] {
             shell.label_for(*id);
-            assert!(shell.touch(*id).is_empty());
+            assert!(shell.touch(*id, &[]).is_empty());
         }
         let newest = ids[MAX_ALIVE];
         shell.label_for(newest);
-        let evicted = shell.touch(newest);
+        let evicted = shell.touch(newest, &[]);
         assert_eq!(evicted, vec!["acc-1".to_string()]);
         assert!(!shell.is_alive(ids[0]));
         assert!(shell.is_alive(newest));
         assert_eq!(shell.active(), Some(newest));
+    }
+
+    #[test]
+    fn accounts_kept_awake_never_sleep_and_leave_room_for_others() {
+        let mut shell = Shell::default();
+        let awake: Vec<Uuid> = (0..3).map(|_| Uuid::new_v4()).collect();
+        for id in &awake {
+            shell.label_for(*id);
+        }
+        let others: Vec<Uuid> = (0..=MAX_ALIVE).map(|_| Uuid::new_v4()).collect();
+        let mut evicted = Vec::new();
+        for id in &others {
+            shell.label_for(*id);
+            evicted.extend(shell.touch(*id, &awake));
+        }
+        assert_eq!(evicted.len(), 1);
+        assert!(awake.iter().all(|id| shell.is_alive(*id)));
+        assert!(!shell.is_alive(others[0]));
+        assert!(others[1..].iter().all(|id| shell.is_alive(*id)));
     }
 
     #[test]
@@ -411,7 +486,7 @@ mod tests {
         let mut shell = Shell::default();
         let id = Uuid::new_v4();
         shell.label_for(id);
-        shell.touch(id);
+        shell.touch(id, &[]);
         assert_eq!(shell.forget(id).as_deref(), Some("acc-1"));
         assert_eq!(shell.active(), None);
     }

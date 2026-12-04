@@ -29,9 +29,13 @@ pub fn popup_account_menu(window: &Window, account: &Account) -> tauri::Result<(
         let shell = ribox.shell.lock().unwrap();
         (shell.is_alive(id), shell.active() == Some(id))
     };
-    let mute = CheckMenuItemBuilder::with_id(format!("mute:{id}"), "Mute notifications")
+    let mute = CheckMenuItemBuilder::with_id(format!("mute:{id}"), "Mute Notifications")
         .checked(account.muted)
         .build(app)?;
+    let awake =
+        CheckMenuItemBuilder::with_id(format!("awake:{id}"), "Keep Awake for Notifications")
+            .checked(account.keep_awake)
+            .build(app)?;
     let reload = MenuItemBuilder::with_id(format!("reload:{id}"), "Reload")
         .enabled(alive)
         .build(app)?;
@@ -41,7 +45,9 @@ pub fn popup_account_menu(window: &Window, account: &Account) -> tauri::Result<(
     let menu = MenuBuilder::new(app)
         .item(&reload)
         .item(&hibernate)
+        .separator()
         .item(&mute)
+        .item(&awake)
         .separator()
         .text(format!("rename:{id}"), "Rename…")
         .text(format!("color:{id}"), "Change Colour…")
@@ -88,6 +94,7 @@ pub fn handle(app: &AppHandle, event: MenuEvent) {
     let id = event.id().as_ref();
     match id {
         "add" => return open_dialog(app, "add", None),
+        "switch" => return open_dialog(app, "switch", None),
         "next" => return activate(app, neighbour(app, 1)),
         "previous" => return activate(app, neighbour(app, -1)),
         "reload-active" => {
@@ -130,6 +137,22 @@ pub fn handle(app: &AppHandle, event: MenuEvent) {
             shell::emit_state(app);
             crate::badges::refresh_app_badge(app);
         }
+        "awake" => {
+            let ribox = app.state::<Ribox>();
+            let mut store = ribox.store.lock().unwrap();
+            let awake = !store.get(account_id).is_some_and(|a| a.keep_awake);
+            let patch = AccountPatch {
+                keep_awake: Some(awake),
+                ..Default::default()
+            };
+            let account = store.update(account_id, patch);
+            drop(store);
+            if let (true, Ok(account), Some(window)) = (awake, account, app.get_window(MAIN_WINDOW))
+            {
+                let _ = shell::wake(&window, &account);
+            }
+            shell::emit_state(app);
+        }
         "rename" => open_dialog(app, "rename", Some(account_id)),
         "color" => open_dialog(app, "color", Some(account_id)),
         "remove" => open_dialog(app, "remove", Some(account_id)),
@@ -154,6 +177,12 @@ pub fn app_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>>
                 .build(app)?,
         )
         .separator()
+        // Browsers reserve Cmd+T, so web apps leave it free, unlike Cmd+K.
+        .item(
+            &MenuItemBuilder::with_id("switch", "Switch Account…")
+                .accelerator("CmdOrCtrl+T")
+                .build(app)?,
+        )
         .item(
             &MenuItemBuilder::with_id("next", "Next Account")
                 .accelerator("Ctrl+Tab")

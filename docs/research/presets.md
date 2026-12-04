@@ -37,10 +37,10 @@ The preset list in `ui/presets.js` was compiled from each service's own public U
 
 The owner asked for task management features. Proposals from the research, ranked by value for cost in a small app (not verified, nothing here needs a server):
 
-1. Quick switcher (Cmd/Ctrl+K) across accounts
-2. Hibernate idle accounts: drop the webview, keep the profile (done: automatic above 5 alive, and from the context menu)
-3. Unread badge per account from the page title
-4. One list of unread accounts
+1. Quick switcher across accounts (done, on Cmd/Ctrl+T rather than Cmd+K, which Slack, Discord, Linear, Notion and GitHub use)
+2. Hibernate idle accounts: drop the webview, keep the profile (done: automatic above 5 alive, from the context menu, and "Keep Awake for Notifications" to exempt an account)
+3. Unread badge per account from the page title (done)
+4. One list of unread accounts (done: the switcher lists unread accounts first)
 5. Mute per account (done), then a do-not-disturb schedule
 6. Pin, reorder (done) and group accounts
 7. Zoom and user agent per account
