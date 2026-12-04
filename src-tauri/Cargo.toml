@@ -48,4 +48,5 @@ objc2-user-notifications = { version = "0.3", default-features = false, features
 
 # Not on macOS: mac-notification-sys swizzles NSBundle's bundleIdentifier process wide, and WebKit keys profile storage on it.
 [target.'cfg(not(target_os = "macos"))'.dependencies]
-notify-rust = "4.19"
+# "d": libdbus, which tao already links on Linux, rather than a second D-Bus stack (zbus).
+notify-rust = { version = "4.19", default-features = false, features = ["d"] }

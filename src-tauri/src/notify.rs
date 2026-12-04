@@ -65,7 +65,7 @@ impl Note {
         format!("{}/{}", self.account, self.page_id)
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     pub fn headline(&self) -> String {
         if self.subtitle.is_empty() {
             self.title.clone()
@@ -429,13 +429,28 @@ mod platform {
 
     pub fn show(app: &AppHandle, note: &Note) {
         let mut notification = notify_rust::Notification::new();
-        notification.summary(&note.headline()).body(&note.body);
+        notification.body(&note.body);
         #[cfg(target_os = "windows")]
-        if installed() {
-            notification.app_id(&app.config().identifier);
+        {
+            notification.summary(&note.title).subtitle(&note.subtitle);
+            // Toasts are silent unless a sound is named.
+            if !note.silent {
+                notification.sound_name("Default");
+            }
+            if installed() {
+                notification.app_id(&app.config().identifier);
+            }
         }
         #[cfg(target_os = "linux")]
-        notification.appname("Ribox").action("default", "");
+        {
+            notification
+                .summary(&note.headline())
+                .appname("Ribox")
+                .action("default", "");
+            if note.silent {
+                notification.hint(notify_rust::Hint::SuppressSound(true));
+            }
+        }
 
         if WAITING.fetch_add(1, Ordering::SeqCst) >= MAX_WAITING {
             WAITING.fetch_sub(1, Ordering::SeqCst);

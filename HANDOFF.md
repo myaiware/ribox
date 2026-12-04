@@ -24,11 +24,11 @@ A desktop app with Singlebox-like features (many web apps and accounts in one wi
 - `src-tauri/src/menu.rs`: native context menu per account (reload, hibernate, mute, rename, colour, remove); on macOS an Accounts menu with Cmd+1..9, Ctrl+Tab, Ctrl+Shift+Tab, Cmd+N, Cmd+R
 - `src-tauri/src/links.rs`: a new window stays in Ribox (a Tauri window on the same profile) when it has a size, is blank, or goes to a sign-in host; other links, `mailto:` and `tel:` open in the system browser; other schemes are dropped. A blank popup that then loads a normal page is handed to the browser and closed. Popups relay `window.close()` through their title, because wry has no `webViewDidClose`
 - `src-tauri/src/badges.rs`: unread count from `on_document_title_changed`: a leading `(3)` or `[3]`, Gmail's `Inbox (3)`, or a leading `•`/`*` as a dot. Sidebar badge per account (grey when muted); app badge is the sum over unmuted accounts (`set_badge_label` on macOS, `set_badge_count` on Linux, a red dot `set_overlay_icon` on Windows)
-- `src-tauri/src/notify.rs` and `notify.js`: a script in every frame of an account page replaces `Notification` (permission `granted`), `ServiceWorkerRegistration.showNotification` and the `notifications` permission query. Frames forward to the top frame, Ribox drains its queue every 2 s with `eval_with_callback` (newest 3 per account per poll), drops muted accounts and shows a native notification: macOS `UNUserNotificationCenter` (app bundle only, one Notification Center stack per account through `threadIdentifier`), Windows and Linux `notify-rust`. A click switches to the account, focuses the window and fires the page's `click` handler. Without a bundle (`cargo run` on macOS) notifications are printed to stdout
+- `src-tauri/src/notify.rs` and `notify.js`: a script in every frame of an account page replaces `Notification` (permission `granted`), `ServiceWorkerRegistration.showNotification` and the `notifications` permission query. Frames forward to the top frame, Ribox drains its queue every 2 s with `eval_with_callback` (newest 3 per account per poll), drops muted accounts and shows a native notification: macOS `UNUserNotificationCenter` (app bundle only, one Notification Center stack per account through `threadIdentifier`), Windows and Linux `notify-rust` (on Linux through libdbus, which tao already links, not zbus). A click switches to the account, focuses the window and fires the page's `click` handler. Without a bundle (`cargo run` on macOS) notifications are printed to stdout
 - Camera and microphone: `on_permission_request` keeps the engine's default (WebKit's prompt on macOS, WebView2's on Windows, deny on Linux) and denies native notifications, which the shim replaces. Usage strings in `src-tauri/Info.plist`, entitlements in `src-tauri/Entitlements.plist`
 - `src-tauri/src/probe.rs` (`--features probe`): `RIBOX_PROBE=isolation`, `flows` (scripted add, rename, reorder, remove through the real IPC), `presets`, `popups`, `badges` and `notifications` (the last three need a local test page server, see the functions), `native` (inside an app bundle) or watch mode
 - Verified: `cargo check`, `cargo clippy -- -D warnings` and `cargo fmt --check` pass on macOS arm64 (tauri 2.13.0, wry 0.58.2, tao 0.38.0); release binary 3.9 MB (binary only, not a bundle)
-- Not verified: the Linux and Windows `cfg` branches were never compiled
+- Windows and Linux: `scripts/cross-check.sh` runs `cargo clippy -- -D warnings` for both targets from macOS, with and without `probe`, and passes. Nothing was linked or run on those systems
 
 ## Step 1 results (2026-12-05, macOS 27.2 arm64, unbundled debug binary)
 
@@ -81,6 +81,14 @@ Not verified: a real sign-in, so whether Google blocks it ("This browser or app 
 - Keep awake, set through the real menu handler: after visiting six more accounts the kept account is still loaded while the oldest others sleep (five stay loaded besides it). Turning it on for a sleeping account loads it in the background, hidden, at the content position, without switching to it
 - Not verified: the Cmd+T accelerator and the context menu by hand (the screen was locked), Windows and Linux
 
+## Windows and Linux from macOS (checked 2026-12-05)
+
+- `scripts/cross-check.sh` lints `x86_64-pc-windows-msvc` and `x86_64-unknown-linux-gnu`. tauri-build compiles a Windows resource file, so a stub `windres` (through `RC`) answers; the GTK, WebKitGTK, libsoup and D-Bus libraries are stub `.pc` files. It checks Ribox against the real crate APIs, not against the system libraries
+- tauri-build on Windows needs `src-tauri/icons/icon.ico`: a placeholder (16 and 32 px from the placeholder `icon.png`) is committed. Real icons come from the Tauri CLI `icon` command (the CLI is not installed here)
+- Docker (OrbStack) did not answer: `docker version` timed out while `orb status` said Running. It was left alone because other projects use it, so the real Linux build is the CI job (item 8)
+- notify-rust on Linux uses its `d` feature (libdbus, already linked by tao) instead of zbus: 12 fewer crates (250 to 238)
+- Windows toasts: the page's title, the account name as the second line, the system sound unless the page asked for `silent` (a toast is silent unless a sound is named). Linux: `account: title` as the summary, the `suppress-sound` hint for `silent`
+
 ## Facts checked in the tauri 2.13.0 docs and source
 
 - No `notify-rust` (nor `tauri-plugin-notification`, which uses it) on macOS: mac-notification-sys 0.6.15 swaps `-[NSBundle bundleIdentifier]` for the main bundle in the whole process (`com.apple.Terminal` by default), and WebKit names the profile folder after that identifier (see above). The plugin also injects its own `window.Notification` into every webview
@@ -119,7 +127,7 @@ The owner asked for the remaining steps to run unattended, with every open quest
 - [x] 5. Unread badges (next step 4)
 - [x] 6. Notifications per account, camera and microphone (next step 5), from `docs/research/notifications.md`
 - [x] 6b. Delete profiles a failed removal left behind (seen in the notifications probe: removing an account seconds after it woke up still failed after 3 s of retries)
-- [ ] 7. Linux build in Docker, Windows `cargo check`
+- [x] 7. Linux build in Docker, Windows `cargo check`: both linted from macOS instead (Docker did not answer), the Linux build moves to CI
 - [ ] 8. CI workflow (next step 7), checked with actionlint
 - [ ] 9. Fold the decisions below into this file, final report
 
