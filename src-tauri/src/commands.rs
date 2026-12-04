@@ -59,6 +59,7 @@ pub async fn update_account(app: AppHandle, id: Uuid, patch: AccountPatch) -> Re
         .unwrap()
         .update(id, patch)?;
     shell::emit_state(&app);
+    crate::badges::refresh_app_badge(&app);
     Ok(())
 }
 
@@ -100,6 +101,7 @@ pub async fn remove_account(window: Window, id: Uuid) -> Result<(), String> {
         }
     }
     shell::emit_state(&app);
+    crate::badges::refresh_app_badge(&app);
     remove_profile(&app, id).await
 }
 

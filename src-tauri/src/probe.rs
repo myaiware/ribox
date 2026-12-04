@@ -435,6 +435,111 @@ fn popups(app: &AppHandle) {
     println!("POPUP done");
 }
 
+#[cfg(target_os = "macos")]
+fn dock_label(app: &AppHandle) -> String {
+    use objc2::{class, msg_send, runtime::AnyObject};
+    let (tx, rx) = mpsc::channel();
+    let _ = app.run_on_main_thread(move || unsafe {
+        let ns_app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let tile: *mut AnyObject = msg_send![ns_app, dockTile];
+        let label: *mut AnyObject = msg_send![tile, badgeLabel];
+        let text = if label.is_null() {
+            "none".to_string()
+        } else {
+            let utf8: *const std::ffi::c_char = msg_send![label, UTF8String];
+            std::ffi::CStr::from_ptr(utf8)
+                .to_string_lossy()
+                .into_owned()
+        };
+        let _ = tx.send(text);
+    });
+    rx.recv_timeout(Duration::from_secs(2))
+        .unwrap_or_else(|_| "timeout".into())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn dock_label(_: &AppHandle) -> String {
+    "not checked on this platform".into()
+}
+
+fn badges(app: &AppHandle) {
+    let wait = |secs| thread::sleep(Duration::from_secs(secs));
+    wait(2);
+    let account = {
+        let ribox = app.state::<Ribox>();
+        let mut store = ribox.store.lock().unwrap();
+        store
+            .add(
+                "Badge test",
+                "http://127.0.0.1:8765/badge-test.html",
+                "#7b3fb2",
+            )
+            .expect("test account")
+    };
+    let window = app.get_window(MAIN_WINDOW).expect("main window");
+    if let Err(e) = shell::activate(&window, &account) {
+        return println!("BADGE open failed: {e}");
+    }
+    wait(3);
+    let Some(page) = shell::webview_of(app, account.id) else {
+        return println!("BADGE webview missing");
+    };
+    let unread = |app: &AppHandle| {
+        let state = serde_json::to_value(shell::state_view(app)).unwrap_or_default();
+        state["accounts"]
+            .as_array()
+            .and_then(|accounts| accounts.iter().find(|a| a["name"] == "Badge test"))
+            .map(|a| a["unread"].to_string())
+            .unwrap_or_default()
+    };
+    for title in [
+        "(3) Test",
+        "Inbox (12) - Test",
+        "• Test",
+        "(120) Test",
+        "Test",
+    ] {
+        eval(&page, &format!("setTitle({title:?})"));
+        wait(1);
+        println!(
+            "BADGE[{title}] unread={} dock={}",
+            unread(app),
+            dock_label(app)
+        );
+    }
+    eval(&page, "setTitle('(4) Test')");
+    wait(1);
+    let patch = crate::accounts::AccountPatch {
+        muted: Some(true),
+        ..Default::default()
+    };
+    let _ = app
+        .state::<Ribox>()
+        .store
+        .lock()
+        .unwrap()
+        .update(account.id, patch);
+    crate::badges::refresh_app_badge(app);
+    wait(1);
+    println!(
+        "BADGE[muted (4) Test] unread={} dock={}",
+        unread(app),
+        dock_label(app)
+    );
+
+    let _ = shell::hibernate(app, account.id);
+    let _ = app
+        .state::<Ribox>()
+        .store
+        .lock()
+        .unwrap()
+        .remove(account.id);
+    crate::badges::refresh_app_badge(app);
+    wait(1);
+    println!("BADGE[removed] dock={}", dock_label(app));
+    println!("BADGE done");
+}
+
 pub fn spawn(app: AppHandle) {
     let mode = std::env::var("RIBOX_PROBE").unwrap_or_default();
     thread::spawn(move || {
@@ -443,6 +548,7 @@ pub fn spawn(app: AppHandle) {
             "flows" => flows(&app),
             "presets" => presets(&app),
             "popups" => popups(&app),
+            "badges" => badges(&app),
             _ => {}
         }
         loop {

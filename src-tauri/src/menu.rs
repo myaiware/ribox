@@ -128,6 +128,7 @@ pub fn handle(app: &AppHandle, event: MenuEvent) {
             let _ = store.update(account_id, patch);
             drop(store);
             shell::emit_state(app);
+            crate::badges::refresh_app_badge(app);
         }
         "rename" => open_dialog(app, "rename", Some(account_id)),
         "color" => open_dialog(app, "color", Some(account_id)),

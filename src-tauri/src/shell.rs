@@ -8,7 +8,11 @@ use tauri::{
 use url::Url;
 use uuid::Uuid;
 
-use crate::{accounts::Account, links, user_agent, Ribox};
+use crate::{
+    accounts::Account,
+    badges::{self, Unread},
+    links, user_agent, Ribox,
+};
 
 pub const SIDEBAR: &str = "sidebar";
 pub const SIDEBAR_WIDTH: f64 = 64.0;
@@ -31,6 +35,7 @@ pub struct Shell {
     next_label: u64,
     active: Option<Uuid>,
     overlay: bool,
+    unread: HashMap<Uuid, Unread>,
 }
 
 impl Shell {
@@ -40,6 +45,14 @@ impl Shell {
 
     pub fn is_alive(&self, id: Uuid) -> bool {
         self.labels.contains_key(&id)
+    }
+
+    pub fn unread(&self, id: Uuid) -> Unread {
+        self.unread.get(&id).copied().unwrap_or_default()
+    }
+
+    pub fn set_unread(&mut self, id: Uuid, unread: Unread) -> bool {
+        self.unread.insert(id, unread) != Some(unread)
     }
 
     pub fn label(&self, id: Uuid) -> Option<&str> {
@@ -93,6 +106,7 @@ pub struct AccountView {
     muted: bool,
     icon: Option<Url>,
     alive: bool,
+    unread: Unread,
 }
 
 #[derive(Clone, Serialize)]
@@ -101,7 +115,7 @@ pub struct StateView {
     active: Option<Uuid>,
 }
 
-fn display_host(url: &Url) -> String {
+pub fn display_host(url: &Url) -> String {
     let continued = url
         .query_pairs()
         .find(|(key, _)| key == "continue")
@@ -129,6 +143,7 @@ pub fn state_view(app: &AppHandle) -> StateView {
                 muted: a.muted,
                 icon: a.icon.clone(),
                 alive: shell.is_alive(a.id),
+                unread: shell.unread(a.id),
             })
             .collect(),
         active: shell.active(),
@@ -188,6 +203,11 @@ fn account_webview(
         .on_new_window(move |url, features| links::on_new_window(&opener, url, features));
 
     let id = account.id;
+    let host = display_host(&account.url);
+    let titles = app.clone();
+    builder = builder.on_document_title_changed(move |_, title| {
+        badges::on_title(&titles, id, &host, &title);
+    });
     Ok(builder.on_page_load(move |webview, payload| {
         if payload.event() == PageLoadEvent::Finished {
             discover_icon(webview, id);

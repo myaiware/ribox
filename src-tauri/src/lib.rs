@@ -6,6 +6,7 @@ use tauri::{
 };
 
 mod accounts;
+mod badges;
 mod commands;
 mod links;
 mod menu;

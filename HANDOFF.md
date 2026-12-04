@@ -21,7 +21,8 @@ A desktop app with Singlebox-like features (many web apps and accounts in one wi
 - `src-tauri/src/commands.rs`: async commands for the sidebar (switch, add, update, reorder, reload, remove with profile deletion, native context menu, overlay)
 - `src-tauri/src/menu.rs`: native context menu per account (reload, hibernate, mute, rename, colour, remove); on macOS an Accounts menu with Cmd+1..9, Ctrl+Tab, Ctrl+Shift+Tab, Cmd+N, Cmd+R
 - `src-tauri/src/links.rs`: a new window stays in Ribox (a Tauri window on the same profile) when it has a size, is blank, or goes to a sign-in host; other links, `mailto:` and `tel:` open in the system browser; other schemes are dropped. A blank popup that then loads a normal page is handed to the browser and closed. Popups relay `window.close()` through their title, because wry has no `webViewDidClose`
-- `src-tauri/src/probe.rs` (`--features probe`): `RIBOX_PROBE=isolation`, `flows` (scripted add, rename, reorder, remove through the real IPC), `presets`, `popups` (needs the test page server, see the function) or watch mode
+- `src-tauri/src/badges.rs`: unread count from `on_document_title_changed`: a leading `(3)` or `[3]`, Gmail's `Inbox (3)`, or a leading `•`/`*` as a dot. Sidebar badge per account (grey when muted); app badge is the sum over unmuted accounts (`set_badge_label` on macOS, `set_badge_count` on Linux, a red dot `set_overlay_icon` on Windows)
+- `src-tauri/src/probe.rs` (`--features probe`): `RIBOX_PROBE=isolation`, `flows` (scripted add, rename, reorder, remove through the real IPC), `presets`, `popups` and `badges` (both need a local test page server, see the functions) or watch mode
 - Verified: `cargo check`, `cargo clippy -- -D warnings` and `cargo fmt --check` pass on macOS arm64 (tauri 2.13.0, wry 0.58.2, tao 0.38.0); release binary 3.9 MB (binary only, not a bundle)
 - Not verified: the Linux and Windows `cfg` branches were never compiled
 
@@ -47,6 +48,12 @@ Not verified: a real sign-in, so whether Google blocks it ("This browser or app 
 - Blank popup then a normal URL, `target=_blank`, unsized `window.open` and `mailto:` go to the system browser; the page stays where it was
 - WKWebView keeps its popup blocker (a user gesture is needed). The probe turns `javaScriptCanOpenWindowsAutomatically` on for its own run only, through `with_webview`
 - Not verified: Windows and Linux popups, a real OAuth sign-in through a popup
+
+## Unread badges (verified 2026-12-05, macOS, `RIBOX_PROBE=badges`)
+
+- `on_document_title_changed` fires for account webviews; titles `(3) Test`, `• Test`, `(120) Test` give sidebar unread 3, dot, 120 and a dock label `3`, `•`, `99+` (read back from `NSApp.dockTile.badgeLabel`)
+- A muted account keeps its sidebar count but leaves the dock badge; removing the account clears it
+- Not verified: real titles of Gmail, WhatsApp, Messenger and the others once signed in; Linux and Windows badges
 
 ## Facts checked in the tauri 2.13.0 docs and source
 
@@ -81,7 +88,7 @@ The owner asked for the remaining steps to run unattended, with every open quest
 - [x] 3b. Presets the owner asked for (messaging, tasks, mail, ...): check each URL in WKWebView, notes in `docs/research/presets.md`
 - [ ] 3c. Task management helpers from that research that fit a small app (quick switcher first)
 - [x] 4. Popups and links (next step 3)
-- [ ] 5. Unread badges (next step 4)
+- [x] 5. Unread badges (next step 4)
 - [ ] 6. Notifications per account, camera and microphone (next step 5), from `docs/research/notifications.md`
 - [ ] 7. Linux build in Docker, Windows `cargo check`
 - [ ] 8. CI workflow (next step 7), checked with actionlint
