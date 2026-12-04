@@ -1,0 +1,38 @@
+<!doctype html><meta charset="utf-8"><title>Notify A</title>
+<iframe src="http://localhost:8765/notify-frame.html"></iframe>
+<script>
+window.clicks = [];
+window.results = {};
+const send = (title) => {
+  const n = new Notification(title, { body: 'fired ' + Date.now() });
+  n.onclick = () => clicks.push(title);
+  return 'sent';
+};
+window.now = send;
+window.later = (ms, title) => { setTimeout(() => send(title), ms); return 'scheduled'; };
+window.frameNotify = (title) => { document.querySelector('iframe').contentWindow.postMessage({ notify: title }, '*'); return 'asked'; };
+window.addEventListener('message', (e) => { if (e.data && e.data.frameClicked) clicks.push('frame:' + e.data.frameClicked); });
+window.viaRegistration = (title) => {
+  results.registration = 'pending';
+  navigator.serviceWorker.register('sw.js')
+    .then(() => navigator.serviceWorker.ready)
+    .then((reg) => reg.showNotification(title, { body: 'via registration' }))
+    .then(() => { results.registration = 'shown'; })
+    .catch((e) => { results.registration = 'ERR ' + e; });
+  return 'started';
+};
+window.microphone = () => {
+  results.microphone = 'pending';
+  navigator.mediaDevices.getUserMedia({ audio: true })
+    .then(() => { results.microphone = 'granted'; })
+    .catch((e) => { results.microphone = e.name; });
+  return 'started';
+};
+window.permissionQuery = () => {
+  results.query = 'pending';
+  navigator.permissions.query({ name: 'notifications' })
+    .then((s) => { results.query = s.state; })
+    .catch((e) => { results.query = 'ERR ' + e; });
+  return 'started';
+};
+</script>

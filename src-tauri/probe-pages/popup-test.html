@@ -1,0 +1,10 @@
+<!doctype html><meta charset="utf-8"><title>popup test</title>
+<script>
+document.cookie = "opener_cookie=1; path=/";
+window.results = {};
+function sized() { const w = window.open('/child.html', 'sized', 'width=480,height=520'); results.sized = !!w; }
+function blankThenLink() { const w = window.open('about:blank'); results.blank = !!w; if (w) w.location = 'https://example.com/from-blank'; }
+function plainLink() { const w = window.open('https://example.com/plain'); results.plain = w === null ? 'null' : 'window'; }
+</script>
+<a id="blank-link" href="https://example.com/target-blank" target="_blank">target blank</a>
+<a id="mail" href="mailto:test@example.com">mail</a>

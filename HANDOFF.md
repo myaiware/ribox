@@ -18,7 +18,7 @@ A desktop app with Singlebox-like features (many web apps and accounts in one wi
 - `ui/`: plain HTML/CSS/JS sidebar, no Node and no framework (`index.html`, `sidebar.css`, `sidebar.js`, `presets.js`). Dialogs need more than 64 px, so the sidebar webview grows to the full window (`set_overlay`) and the active account is hidden while one is open
 - `src-tauri/src/accounts.rs`: accounts in `<app data dir>/accounts.json` (atomic write, a corrupt file is moved aside), validation of name, http(s) URL and colour
 - `src-tauri/src/shell.rs`: one child webview per account, hidden when inactive, the least recently used closed above `MAX_ALIVE = 5` (shown as sleeping), favicon read from the page after load, labels `acc-<n>` per session so pages never see the account id. Accounts marked "Keep Awake for Notifications" (context menu) never sleep, do not count against the limit and load in the background at startup
-- Quick switcher: Cmd+T (Accounts menu on macOS), Ctrl+T while the sidebar has focus elsewhere, or the search tile in the rail. Unread accounts first, then name and host matches; the last row adds an app with the typed text as the preset search. Cmd+T because browsers reserve it, so web apps leave it free (Slack, Discord, Linear, Notion and GitHub all use Cmd+K)
+- Quick switcher: Cmd+T on macOS (Accounts menu, works from any page), Ctrl+T on Windows and Linux while the sidebar has focus (they have no menu bar, so not from a page), or the search tile in the rail. Unread accounts first, then name and host matches; the last row adds an app with the typed text as the preset search. Cmd+T because browsers reserve it, so web apps leave it free (Slack, Discord, Linear, Notion and GitHub all use Cmd+K)
 - `src-tauri/src/commands.rs`: async commands for the sidebar (switch, add, update, reorder, reload, remove with profile deletion, native context menu, overlay)
 - `src-tauri/src/profiles.rs`: deletes an account's profile, retrying for 10 s because a webview that just closed can still hold it. At startup it also deletes profiles that belong to no account, but only when `accounts.json` was read (never on a first run or after a corrupt file was moved aside). Verified on macOS: the sweep deleted the five profiles earlier probes had left and kept the account's; removing an account seconds after it woke up now deletes its profile (it failed with 3 s of retries)
 - `src-tauri/src/menu.rs`: native context menu per account (reload, hibernate, mute, rename, colour, remove); on macOS an Accounts menu with Cmd+1..9, Ctrl+Tab, Ctrl+Shift+Tab, Cmd+N, Cmd+R
@@ -26,7 +26,7 @@ A desktop app with Singlebox-like features (many web apps and accounts in one wi
 - `src-tauri/src/badges.rs`: unread count from `on_document_title_changed`: a leading `(3)` or `[3]`, Gmail's `Inbox (3)`, or a leading `•`/`*` as a dot. Sidebar badge per account (grey when muted); app badge is the sum over unmuted accounts (`set_badge_label` on macOS, `set_badge_count` on Linux, a red dot `set_overlay_icon` on Windows)
 - `src-tauri/src/notify.rs` and `notify.js`: a script in every frame of an account page replaces `Notification` (permission `granted`), `ServiceWorkerRegistration.showNotification` and the `notifications` permission query. Frames forward to the top frame, Ribox drains its queue every 2 s with `eval_with_callback` (newest 3 per account per poll), drops muted accounts and shows a native notification: macOS `UNUserNotificationCenter` (app bundle only, one Notification Center stack per account through `threadIdentifier`), Windows and Linux `notify-rust` (on Linux through libdbus, which tao already links, not zbus). A click switches to the account, focuses the window and fires the page's `click` handler. Without a bundle (`cargo run` on macOS) notifications are printed to stdout
 - Camera and microphone: `on_permission_request` keeps the engine's default (WebKit's prompt on macOS, WebView2's on Windows, deny on Linux) and denies native notifications, which the shim replaces. Usage strings in `src-tauri/Info.plist`, entitlements in `src-tauri/Entitlements.plist`
-- `src-tauri/src/probe.rs` (`--features probe`): `RIBOX_PROBE=isolation`, `flows` (scripted add, rename, reorder, remove through the real IPC), `presets`, `popups`, `badges` and `notifications` (the last three need a local test page server, see the functions), `native` (inside an app bundle) or watch mode
+- `src-tauri/src/probe.rs` (`--features probe`): `RIBOX_PROBE=isolation`, `flows` (scripted add, rename, reorder, remove through the real IPC; it keeps one of its two Gmail accounts to check that only the removed one loses its profile), `presets`, `popups`, `badges`, `notifications`, `switcher`, `native` (inside an app bundle) or watch mode. `popups`, `badges`, `notifications` and `switcher` load the pages in `src-tauri/probe-pages`, so serve them first: `python3 -m http.server 8765 --bind 127.0.0.1 --directory src-tauri/probe-pages`
 - Verified: `cargo check`, `cargo clippy -- -D warnings` and `cargo fmt --check` pass on macOS arm64 (tauri 2.13.0, wry 0.58.2, tao 0.38.0); release binary 3.9 MB (binary only, not a bundle)
 - Windows and Linux: `scripts/cross-check.sh` runs `cargo clippy -- -D warnings` for both targets from macOS, with and without `probe`, and passes. Nothing was linked or run on those systems
 
@@ -110,15 +110,24 @@ Not verified: a real sign-in, so whether Google blocks it ("This browser or app 
 - `Webview`: `hide`, `show`, `close`, `set_position`, `set_size`, `set_bounds`, `set_zoom`, `reparent`
 - `bundle.macOS.minimumSystemVersion` is set to `14.0` because isolation needs it
 
+## Plan from 2026-12-04 (done overnight, see the checklist)
+
+1. Two Google accounts: isolation verified, the real sign-in is still open (first step below)
+2. Persist accounts: done with a JSON file instead of `rusqlite`, and no `keyring` (see the decisions)
+3. Popups and `target=_blank`: done
+4. Unread badges: done from page titles, without exposing IPC to pages
+5. `Notification`, camera and microphone: done on macOS, see "Notifications"
+6. Sidebar: done
+7. CI: written, never run
+
 ## Next steps
 
-1. Run the app (`cd src-tauri && cargo run`) and sign into two Google accounts in two child webviews: checks isolation and whether Google blocks sign-in in an embedded webview (`user_agent` is the lever)
-2. Persist accounts: `rusqlite` with `bundled`, secrets in `keyring`
-3. Popups and `target=_blank`: `on_new_window`, OAuth popups on the same profile, other links to the system browser
-4. Unread badges from an init script, then the badge APIs above; exposing IPC to remote pages (`remote` capability) is unverified and widens the attack surface
-5. Check `Notification`, camera and microphone in each system webview; macOS usage strings go in `bundle.macOS.infoPlist`
-6. Sidebar: add, remove and reorder accounts, favicons
-7. CI: `tauri-apps/tauri-action` on macOS, Windows and Ubuntu; signing and notarization are the owner's
+1. The Google sign-in test in "Step 1 results": it decides whether Gmail works in Ribox at all
+2. A signed bundle in `/Applications` (the owner's Developer ID): native notifications and a real click, Cmd+T and the context menu by hand, and a camera or microphone prompt with the screen unlocked
+3. Push `feat/overnight` (nothing was pushed) so CI runs the first real Windows and Linux builds, then try the bundles there: isolation (on Linux through `data_directory`), popups, badges, notifications and their clicks
+4. Real icons from a 1024 px source with the Tauri CLI `icon` command
+5. Signing, notarization and a release workflow, which are the owner's
+6. The task management list in `docs/research/presets.md`: a do-not-disturb schedule, groups, zoom and user agent per account, snooze
 
 ## Overnight checklist (2026-12-05)
 
@@ -135,7 +144,7 @@ The owner asked for the remaining steps to run unattended, with every open quest
 - [x] 6b. Delete profiles a failed removal left behind (seen in the notifications probe: removing an account seconds after it woke up still failed after 3 s of retries)
 - [x] 7. Linux build in Docker, Windows `cargo check`: both linted from macOS instead (Docker did not answer), the Linux build moves to CI
 - [x] 8. CI workflow (next step 7), checked with actionlint
-- [ ] 9. Fold the decisions below into this file, final report
+- [x] 9. Fold the decisions below into this file, final report
 
 ## Decisions taken overnight (owner to confirm)
 
@@ -145,3 +154,11 @@ The owner asked for the remaining steps to run unattended, with every open quest
 - No `keyring` yet: Ribox stores no secret; sessions stay in each webview profile
 - Presets are a list compiled from each service's own URL (no third-party catalog, no bundled logos); the tile shows initials and the favicon the page declares
 - Bundle identifier `io.github.myaiware.ribox`: reverse DNS of a namespace the owner controls (the GitHub org), the form Flathub accepts without a domain. Switch to `com.myaiware.ribox` only if `myaiware.com` is the owner's, and only before the first release, because it names the data folders
+- Platforms: macOS first (everything above was run there), then Windows, then Linux as best effort. Linux has no `profile_identifier`, so each account gets its own `data_directory` (never run), and camera and microphone are denied there (wry's default, read in its source)
+- Notifications: own backends instead of `tauri-plugin-notification`, which replaces `window.Notification` in every webview and, on macOS, changes the bundle identifier that names WebKit's profile folders. Native notifications on macOS need a signed app bundle
+- Ribox reads pages from outside (title changes, `eval_with_callback` every 2 s) and grants no `remote` capability, so a web page can call no command
+- At most 5 accounts stay loaded, the others sleep and get no notifications. "Keep Awake for Notifications" exempts an account and costs one webview's memory
+- "Task management" was read as task app presets plus helpers for a small app (switcher, sleep and keep awake, unread first, mute); the ranked list is in `docs/research/presets.md`. Not built: a "Task Manager" showing memory or CPU per account, the other reading of the request
+- Linux in CI rather than Docker: OrbStack did not answer and was not restarted, because other projects use it
+- CI bundles only on `main` and by hand, unsigned, macOS arm64 only
+- Icons are placeholders (a blue square): real ones before any release

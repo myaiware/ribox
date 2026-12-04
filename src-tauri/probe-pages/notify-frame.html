@@ -1,0 +1,9 @@
+<!doctype html><meta charset="utf-8"><title>frame</title>
+<script>
+window.addEventListener('message', (e) => {
+  if (!e.data || !e.data.notify) return;
+  const title = e.data.notify;
+  const n = new Notification(title, { body: 'from frame ' + location.origin });
+  n.onclick = () => parent.postMessage({ frameClicked: title }, '*');
+});
+</script>

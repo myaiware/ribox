@@ -1,0 +1,5 @@
+<!doctype html><meta charset="utf-8"><title>child</title>
+<script>
+document.title = 'child cookie=' + document.cookie.includes('opener_cookie=1') + ' opener=' + !!window.opener;
+setTimeout(() => window.close(), 3000);
+</script>
