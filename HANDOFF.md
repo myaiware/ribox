@@ -64,7 +64,7 @@ Not verified: a real sign-in, so whether Google blocks it ("This browser or app 
 The owner asked for the remaining steps to run unattended, with every open question defaulted to the best recommendation. One local commit per item on `feat/overnight`, nothing pushed.
 
 - [x] 1. Step 1 checks above, Safari UA on macOS, probe behind `--features probe`
-- [ ] 2. Bundle identifier, webview labels that do not leak account ids to pages
+- [x] 2. Bundle identifier (webview labels move to item 3, which rewrites that code)
 - [ ] 3. Persist accounts (next step 2) and the sidebar (next step 6), styled from `docs/research/ui.md`
 - [ ] 4. Popups and links (next step 3)
 - [ ] 5. Unread badges (next step 4)
@@ -77,3 +77,4 @@ The owner asked for the remaining steps to run unattended, with every open quest
 
 - Git identity: `ifyoulike94@gmail.com` in the local repo config (owner's choice)
 - Account webviews on macOS send a Safari user agent built from the installed Safari version
+- Bundle identifier `io.github.myaiware.ribox`: reverse DNS of a namespace the owner controls (the GitHub org), the form Flathub accepts without a domain. Switch to `com.myaiware.ribox` only if `myaiware.com` is the owner's, and only before the first release, because it names the data folders
