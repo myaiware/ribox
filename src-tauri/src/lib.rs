@@ -6,6 +6,10 @@ use tauri::{
 };
 use uuid::Uuid;
 
+#[cfg(feature = "probe")]
+mod probe;
+mod user_agent;
+
 const SIDEBAR_WIDTH: f64 = 64.0;
 const MAX_ALIVE: usize = 5;
 
@@ -45,7 +49,14 @@ fn open_account(window: &Window, account: &Account) -> tauri::Result<Webview> {
         return Ok(webview);
     }
 
-    let builder = WebviewBuilder::new(&label, WebviewUrl::External(account.url.clone()));
+    let mut builder = WebviewBuilder::new(&label, WebviewUrl::External(account.url.clone()));
+    if let Some(user_agent) = user_agent::default() {
+        builder = builder.user_agent(user_agent);
+    }
+    #[cfg(feature = "probe")]
+    if let Ok(user_agent) = std::env::var("RIBOX_UA") {
+        builder = builder.user_agent(&user_agent);
+    }
     // Linux has no profile_identifier: one data directory per account instead.
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     let builder = builder.profile_identifier(*account.id.as_bytes());
@@ -124,6 +135,8 @@ pub fn run() {
                     let _ = relayout(&resized);
                 }
             });
+            #[cfg(feature = "probe")]
+            probe::spawn(app.handle().clone());
             Ok(())
         })
         .run(tauri::generate_context!())

@@ -18,7 +18,23 @@ A desktop app with Singlebox-like features (many web apps and accounts in one wi
 - `ui/index.html`: plain HTML sidebar, no Node, calls `switch_account` through `window.__TAURI__.core.invoke`
 - `src-tauri/src/lib.rs`: one main window, a sidebar child webview, one child webview per account (`Window::add_child`), hidden when inactive, the least recently used closed above `MAX_ALIVE = 5`, relayout on resize
 - Verified: `cargo check`, `cargo clippy -- -D warnings` and `cargo fmt --check` pass on macOS arm64 (tauri 2.13.0, wry 0.58.2, tao 0.38.0); release binary 3.9 MB (binary only, not a bundle)
-- Not verified: the app has never been run; the Linux and Windows `cfg` branches were never compiled; account isolation was never tested at runtime
+- Not verified: the Linux and Windows `cfg` branches were never compiled
+
+## Step 1 results (2026-12-05, macOS 27.2 arm64, unbundled debug binary)
+
+Verified by running `RIBOX_PROBE=isolation cargo run --features probe` (code in `src-tauri/src/probe.rs`):
+
+- Two account webviews load the Google sign-in page side by side
+- Isolation holds: `localStorage`, a JS cookie and a native cookie written in account A are invisible in account B; each account gets its own `NID` and `__Host-GAPS` cookies; on disk each account has its own `~/Library/WebKit/ribox/WebsiteDataStore/<uuid>` (folder named after the binary; where a bundled `.app` writes is not verified)
+- WKWebView's default UA is `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)`, with no Safari token. Account webviews now send the installed Safari version instead (`... Version/27.2 Safari/605.1.15`, read from `/Applications/Safari.app/Contents/Info.plist`)
+- Remote pages get `window.__TAURI_INTERNALS__` (including the webview label) and `window.__TAURI__`, but `invoke('switch_account')` from accounts.google.com is rejected: `switch_account not allowed. Plugin not found`
+- In an account webview: `Notification` is a function (permission `default`), `navigator.serviceWorker` exists, `PushManager` and `navigator.setAppBadge` are undefined, `navigator.mediaDevices.getUserMedia` exists
+
+Not verified: a real sign-in, so whether Google blocks it ("This browser or app may not be secure") is still open. To check, with the owner's two accounts:
+
+1. `cd src-tauri && cargo run --features probe` (watch mode: every 10 s it logs each account's URL, title with emails masked, and short hashes of the `SID` cookies, never values)
+2. Sign into account 1 in the first sidebar entry and account 2 in the second
+3. Pass: both reach Gmail and the log shows two different `SID#...` hashes. If Google blocks, rerun with `RIBOX_UA='<another UA>'` and note which UA worked
 
 ## Facts checked in the tauri 2.13.0 docs and source
 
@@ -43,8 +59,21 @@ A desktop app with Singlebox-like features (many web apps and accounts in one wi
 6. Sidebar: add, remove and reorder accounts, favicons
 7. CI: `tauri-apps/tauri-action` on macOS, Windows and Ubuntu; signing and notarization are the owner's
 
-## Open questions for the owner
+## Overnight checklist (2026-12-05)
 
-- Git identity for this repo: the GitHub commits use a personal address, the local default is the work email
-- Bundle identifier: `com.myaiware.ribox` is a placeholder; it fixes the data folder, so settle it before the first release
-- Platform priority, and whether WebKitGTK limits on Linux (WebRTC apps) are acceptable
+The owner asked for the remaining steps to run unattended, with every open question defaulted to the best recommendation. One local commit per item on `feat/overnight`, nothing pushed.
+
+- [x] 1. Step 1 checks above, Safari UA on macOS, probe behind `--features probe`
+- [ ] 2. Bundle identifier, webview labels that do not leak account ids to pages
+- [ ] 3. Persist accounts (next step 2) and the sidebar (next step 6), styled from `docs/research/ui.md`
+- [ ] 4. Popups and links (next step 3)
+- [ ] 5. Unread badges (next step 4)
+- [ ] 6. Notifications per account, camera and microphone (next step 5), from `docs/research/notifications.md`
+- [ ] 7. Linux build in Docker, Windows `cargo check`
+- [ ] 8. CI workflow (next step 7), checked with actionlint
+- [ ] 9. Fold the decisions below into this file, final report
+
+## Decisions taken overnight (owner to confirm)
+
+- Git identity: `ifyoulike94@gmail.com` in the local repo config (owner's choice)
+- Account webviews on macOS send a Safari user agent built from the installed Safari version

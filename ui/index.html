@@ -5,12 +5,14 @@
 <nav id="apps"></nav>
 <script>
   const accounts = [
-    { id: "6f1c2a3e-0b7d-4c55-9a51-1a2b3c4d5e6f", name: "Mail", url: "https://mail.google.com/" },
+    { id: "6f1c2a3e-0b7d-4c55-9a51-1a2b3c4d5e6f", name: "Mail 1", url: "https://accounts.google.com/ServiceLogin?service=mail&continue=https://mail.google.com/mail/" },
+    { id: "0d3b8e71-5a2c-4f9e-8b16-7c4a2e9f1d30", name: "Mail 2", url: "https://accounts.google.com/ServiceLogin?service=mail&continue=https://mail.google.com/mail/" },
   ];
   const nav = document.getElementById("apps");
   for (const account of accounts) {
     const button = document.createElement("button");
     button.textContent = account.name;
+    button.dataset.account = account.id;
     button.onclick = () => window.__TAURI__.core.invoke("switch_account", { account: { id: account.id, url: account.url } });
     nav.append(button);
   }

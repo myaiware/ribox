@@ -10,6 +10,9 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
+[features]
+probe = []
+
 [dependencies]
 tauri = { version = "=2.13.0", features = ["unstable"] }
 serde = { version = "1", features = ["derive"] }
