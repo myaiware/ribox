@@ -11,6 +11,8 @@ use std::{
 
 use tauri::{webview::Cookie, AppHandle, Manager, Webview};
 
+use crate::{accounts::Account, shell, Ribox, MAIN_WINDOW};
+
 const PAGE_JS: &str = r#"(() => { try {
   const hash = s => { let h = 5381; for (const c of s) h = (h * 33 + c.charCodeAt(0)) >>> 0; return h.toString(16); };
   const mask = s => s.replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, m => '<email#' + hash(m) + '>');
@@ -41,7 +43,7 @@ const INVOKE_JS: &str = r#"(() => {
   window.__ribox_probe_invoke = 'pending';
   const internals = window.__TAURI_INTERNALS__;
   if (!internals) { window.__ribox_probe_invoke = 'no __TAURI_INTERNALS__'; return 'started'; }
-  internals.invoke('switch_account', { account: { id: '00000000-0000-4000-8000-000000000000', url: 'https://example.com/' } })
+  internals.invoke('remove_account', { id: '00000000-0000-4000-8000-000000000000' })
     .then(r => { window.__ribox_probe_invoke = 'ALLOWED ' + JSON.stringify(r); })
     .catch(e => { window.__ribox_probe_invoke = 'REJECTED ' + e; });
   return 'started';
@@ -110,7 +112,7 @@ fn cookie_summary(webview: &Webview) -> String {
     )
 }
 
-fn accounts(app: &AppHandle) -> Vec<(String, Webview)> {
+fn accounts_webviews(app: &AppHandle) -> Vec<(String, Webview)> {
     let mut webviews: Vec<_> = app
         .webviews()
         .into_iter()
@@ -121,47 +123,51 @@ fn accounts(app: &AppHandle) -> Vec<(String, Webview)> {
 }
 
 fn report(app: &AppHandle, phase: &str) {
-    for (label, webview) in accounts(app) {
+    for (label, webview) in accounts_webviews(app) {
         println!("PROBE[{phase}] {label} page {}", eval(&webview, PAGE_JS));
         println!("PROBE[{phase}] {label} native {}", cookie_summary(&webview));
     }
 }
 
-fn click(app: &AppHandle, index: usize) {
-    if let Some(sidebar) = app.get_webview("sidebar") {
-        let _ = sidebar.eval(format!(
-            "document.querySelectorAll('[data-account]')[{index}].click()"
-        ));
-    }
-}
+const GOOGLE_SIGN_IN: &str =
+    "https://accounts.google.com/ServiceLogin?service=mail&continue=https://mail.google.com/mail/";
 
-fn first_opened(app: &AppHandle) -> Option<(String, Webview)> {
-    let label = eval(
-        &app.get_webview("sidebar")?,
-        "document.querySelectorAll('[data-account]')[0].dataset.account",
-    );
-    let label = format!("acc-{}", label.trim_matches('"').replace('-', ""));
-    app.get_webview(&label).map(|webview| (label, webview))
+fn first_two_accounts(app: &AppHandle) -> Vec<Account> {
+    let ribox = app.state::<Ribox>();
+    let mut store = ribox.store.lock().unwrap();
+    while store.accounts().len() < 2 {
+        let name = format!("Google {}", store.accounts().len() + 1);
+        store
+            .add(&name, GOOGLE_SIGN_IN, "#0b57d0")
+            .expect("probe account");
+    }
+    store.accounts()[..2].to_vec()
 }
 
 fn isolation(app: &AppHandle) {
     thread::sleep(Duration::from_secs(2));
-    click(app, 0);
-    thread::sleep(Duration::from_secs(8));
-    click(app, 1);
-    thread::sleep(Duration::from_secs(8));
+    let accounts = first_two_accounts(app);
+    let window = app.get_window(MAIN_WINDOW).expect("main window");
+    shell::emit_state(app);
+    for account in &accounts {
+        if let Err(e) = shell::activate(&window, account) {
+            println!("PROBE[open] {} failed: {e}", account.name);
+        }
+        thread::sleep(Duration::from_secs(8));
+    }
     report(app, "loaded");
-    for (label, webview) in accounts(app) {
+    for (label, webview) in accounts_webviews(app) {
         println!(
             "PROBE[capabilities] {label} {}",
             eval(&webview, CAPABILITIES_JS)
         );
     }
 
-    let Some((label, a)) = first_opened(app) else {
+    let Some(a) = shell::webview_of(app, accounts[0].id) else {
         println!("PROBE[write] first account webview not found");
         return;
     };
+    let label = a.label().to_string();
     eval(&a, INVOKE_JS);
     thread::sleep(Duration::from_secs(2));
     println!(
@@ -180,11 +186,102 @@ fn isolation(app: &AppHandle) {
     report(app, "after-write");
 }
 
+const SIDEBAR_JS: &str = r#"(() => JSON.stringify({
+  dialogOpen: document.getElementById('dialog').open,
+  title: document.getElementById('dialog-title').textContent,
+  cancelHidden: document.getElementById('cancel').hidden,
+  error: document.getElementById('error').textContent,
+  tiles: [...document.querySelectorAll('.tile')].map(t => t.getAttribute('aria-label') + (t.getAttribute('aria-selected') === 'true' ? ' [active]' : '')),
+  width: window.innerWidth,
+}))()"#;
+
+const PICK_GMAIL_JS: &str = r#"(() => {
+  const preset = [...document.querySelectorAll('.preset')].find(b => b.textContent.endsWith('Gmail'));
+  if (!preset) return 'no Gmail preset';
+  preset.click();
+  document.getElementById('form').requestSubmit();
+  return 'submitted ' + document.getElementById('name').value;
+})()"#;
+
+fn store_ids(app: &AppHandle) -> Vec<uuid::Uuid> {
+    let ribox = app.state::<Ribox>();
+    let store = ribox.store.lock().unwrap();
+    store.accounts().iter().map(|a| a.id).collect()
+}
+
+fn print_flow(app: &AppHandle, sidebar: &Webview, step: &str) {
+    println!("FLOW[{step}] sidebar {}", eval(sidebar, SIDEBAR_JS));
+    println!(
+        "FLOW[{step}] state {}",
+        serde_json::to_string(&shell::state_view(app)).unwrap_or_default()
+    );
+}
+
+fn flows(app: &AppHandle) {
+    let wait = |secs| thread::sleep(Duration::from_secs(secs));
+    wait(3);
+    let sidebar = app.get_webview(shell::SIDEBAR).expect("sidebar");
+    print_flow(app, &sidebar, "start");
+
+    println!("FLOW[add-1] {}", eval(&sidebar, PICK_GMAIL_JS));
+    wait(4);
+    print_flow(app, &sidebar, "after-add-1");
+
+    eval(&sidebar, "openDialog('add'); 'opened'");
+    wait(1);
+    println!("FLOW[add-2] {}", eval(&sidebar, PICK_GMAIL_JS));
+    wait(4);
+    print_flow(app, &sidebar, "after-add-2");
+
+    let ids = store_ids(app);
+    let (Some(first), Some(second)) = (ids.first().copied(), ids.get(1).copied()) else {
+        println!("FLOW[abort] expected two accounts, got {}", ids.len());
+        return;
+    };
+    eval(
+        &sidebar,
+        &format!("openDialog('rename', '{first}'); 'opened'"),
+    );
+    wait(1);
+    eval(
+        &sidebar,
+        "document.getElementById('name').value = 'Work mail'; document.getElementById('form').requestSubmit(); 'ok'",
+    );
+    wait(1);
+    print_flow(app, &sidebar, "after-rename");
+
+    eval(&sidebar, &format!("reorder(['{second}', '{first}']); 'ok'"));
+    wait(1);
+    print_flow(app, &sidebar, "after-reorder");
+
+    eval(
+        &sidebar,
+        &format!("openDialog('remove', '{first}'); 'opened'"),
+    );
+    wait(1);
+    println!("FLOW[remove] {}", eval(&sidebar, SIDEBAR_JS));
+    eval(
+        &sidebar,
+        "document.getElementById('form').requestSubmit(); 'ok'",
+    );
+    wait(6);
+    print_flow(app, &sidebar, "after-remove");
+    let home = std::env::var("HOME").unwrap_or_default();
+    for (name, id) in [("removed", first), ("kept", second)] {
+        let dir = std::path::Path::new(&home)
+            .join("Library/WebKit/ribox/WebsiteDataStore")
+            .join(id.to_string());
+        println!("FLOW[profile] {name} {id} exists={}", dir.exists());
+    }
+}
+
 pub fn spawn(app: AppHandle) {
     let mode = std::env::var("RIBOX_PROBE").unwrap_or_default();
     thread::spawn(move || {
-        if mode == "isolation" {
-            isolation(&app);
+        match mode.as_str() {
+            "isolation" => isolation(&app),
+            "flows" => flows(&app),
+            _ => {}
         }
         loop {
             thread::sleep(Duration::from_secs(10));

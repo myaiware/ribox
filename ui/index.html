@@ -1,21 +1,50 @@
 <!doctype html>
-<html>
-<head><meta charset="utf-8"><title>sidebar</title></head>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ribox</title>
+<link rel="stylesheet" href="sidebar.css">
+</head>
 <body>
-<nav id="apps"></nav>
-<script>
-  const accounts = [
-    { id: "6f1c2a3e-0b7d-4c55-9a51-1a2b3c4d5e6f", name: "Mail 1", url: "https://accounts.google.com/ServiceLogin?service=mail&continue=https://mail.google.com/mail/" },
-    { id: "0d3b8e71-5a2c-4f9e-8b16-7c4a2e9f1d30", name: "Mail 2", url: "https://accounts.google.com/ServiceLogin?service=mail&continue=https://mail.google.com/mail/" },
-  ];
-  const nav = document.getElementById("apps");
-  for (const account of accounts) {
-    const button = document.createElement("button");
-    button.textContent = account.name;
-    button.dataset.account = account.id;
-    button.onclick = () => window.__TAURI__.core.invoke("switch_account", { account: { id: account.id, url: account.url } });
-    nav.append(button);
-  }
-</script>
+<nav class="rail" aria-label="Accounts">
+  <div id="accounts" class="accounts" role="tablist" aria-orientation="vertical"></div>
+  <button id="add" class="add" type="button" title="Add app" aria-label="Add app">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+  </button>
+</nav>
+<p id="status" class="visually-hidden" aria-live="polite"></p>
+
+<dialog id="dialog" aria-labelledby="dialog-title">
+  <form id="form" method="dialog">
+    <h1 id="dialog-title"></h1>
+    <p id="dialog-text" class="muted"></p>
+
+    <section id="presets-section" class="presets-section">
+      <input id="search" type="search" placeholder="Search apps" aria-label="Search apps" autocomplete="off">
+      <div id="presets" class="presets"></div>
+    </section>
+
+    <label id="name-field" class="field">Name
+      <input id="name" name="name" maxlength="64" autocomplete="off">
+    </label>
+    <label id="url-field" class="field">URL
+      <input id="url" name="url" type="url" placeholder="https://example.com" autocomplete="off" spellcheck="false">
+    </label>
+    <fieldset id="color-field" class="field">
+      <legend>Colour</legend>
+      <div id="swatches" class="swatches"></div>
+    </fieldset>
+    <p id="error" class="error" role="alert"></p>
+
+    <menu class="actions">
+      <button id="cancel" type="button" value="cancel">Cancel</button>
+      <button id="confirm" type="submit" value="confirm" class="primary"></button>
+    </menu>
+  </form>
+</dialog>
+
+<script src="presets.js"></script>
+<script src="sidebar.js"></script>
 </body>
 </html>

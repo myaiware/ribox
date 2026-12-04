@@ -15,8 +15,12 @@ A desktop app with Singlebox-like features (many web apps and accounts in one wi
 ## Current state
 
 - Stack: Tauri `=2.13.0` (pinned: `unstable` APIs are outside semver, `tauri 3.0.0-alpha` exists on crates.io), system webviews (WKWebView, WebView2, WebKitGTK)
-- `ui/index.html`: plain HTML sidebar, no Node, calls `switch_account` through `window.__TAURI__.core.invoke`
-- `src-tauri/src/lib.rs`: one main window, a sidebar child webview, one child webview per account (`Window::add_child`), hidden when inactive, the least recently used closed above `MAX_ALIVE = 5`, relayout on resize
+- `ui/`: plain HTML/CSS/JS sidebar, no Node and no framework (`index.html`, `sidebar.css`, `sidebar.js`, `presets.js`). Dialogs need more than 64 px, so the sidebar webview grows to the full window (`set_overlay`) and the active account is hidden while one is open
+- `src-tauri/src/accounts.rs`: accounts in `<app data dir>/accounts.json` (atomic write, a corrupt file is moved aside), validation of name, http(s) URL and colour
+- `src-tauri/src/shell.rs`: one child webview per account, hidden when inactive, the least recently used closed above `MAX_ALIVE = 5` (shown as sleeping), favicon read from the page after load, labels `acc-<n>` per session so pages never see the account id
+- `src-tauri/src/commands.rs`: async commands for the sidebar (switch, add, update, reorder, reload, remove with profile deletion, native context menu, overlay)
+- `src-tauri/src/menu.rs`: native context menu per account (reload, hibernate, mute, rename, colour, remove); on macOS an Accounts menu with Cmd+1..9, Ctrl+Tab, Ctrl+Shift+Tab, Cmd+N, Cmd+R
+- `src-tauri/src/probe.rs` (`--features probe`): `RIBOX_PROBE=isolation`, `RIBOX_PROBE=flows` (scripted add, rename, reorder, remove through the real IPC) or watch mode
 - Verified: `cargo check`, `cargo clippy -- -D warnings` and `cargo fmt --check` pass on macOS arm64 (tauri 2.13.0, wry 0.58.2, tao 0.38.0); release binary 3.9 MB (binary only, not a bundle)
 - Not verified: the Linux and Windows `cfg` branches were never compiled
 
@@ -33,7 +37,7 @@ Verified by running `RIBOX_PROBE=isolation cargo run --features probe` (code in 
 Not verified: a real sign-in, so whether Google blocks it ("This browser or app may not be secure") is still open. To check, with the owner's two accounts:
 
 1. `cd src-tauri && cargo run --features probe` (watch mode: every 10 s it logs each account's URL, title with emails masked, and short hashes of the `SID` cookies, never values)
-2. Sign into account 1 in the first sidebar entry and account 2 in the second
+2. Add Gmail twice from the presets (the + tile, or Cmd+N), then sign into account 1 in the first tile and account 2 in the second
 3. Pass: both reach Gmail and the log shows two different `SID#...` hashes. If Google blocks, rerun with `RIBOX_UA='<another UA>'` and note which UA worked
 
 ## Facts checked in the tauri 2.13.0 docs and source
@@ -65,7 +69,9 @@ The owner asked for the remaining steps to run unattended, with every open quest
 
 - [x] 1. Step 1 checks above, Safari UA on macOS, probe behind `--features probe`
 - [x] 2. Bundle identifier (webview labels move to item 3, which rewrites that code)
-- [ ] 3. Persist accounts (next step 2) and the sidebar (next step 6), styled from `docs/research/ui.md`
+- [x] 3. Persist accounts (next step 2) and the sidebar (next step 6), styled from `docs/research/ui.md`
+- [ ] 3b. Presets the owner asked for (messaging, tasks, mail, ...): check each URL in WKWebView, notes in `docs/research/presets.md`
+- [ ] 3c. Task management helpers from that research that fit a small app (quick switcher first)
 - [ ] 4. Popups and links (next step 3)
 - [ ] 5. Unread badges (next step 4)
 - [ ] 6. Notifications per account, camera and microphone (next step 5), from `docs/research/notifications.md`
@@ -77,4 +83,7 @@ The owner asked for the remaining steps to run unattended, with every open quest
 
 - Git identity: `ifyoulike94@gmail.com` in the local repo config (owner's choice)
 - Account webviews on macOS send a Safari user agent built from the installed Safari version
+- Accounts live in one JSON file, not `rusqlite`: a few dozen rows need no database, and it adds no binary size. Revisit if history or search arrives
+- No `keyring` yet: Ribox stores no secret; sessions stay in each webview profile
+- Presets are a list compiled from each service's own URL (no third-party catalog, no bundled logos); the tile shows initials and the favicon the page declares
 - Bundle identifier `io.github.myaiware.ribox`: reverse DNS of a namespace the owner controls (the GitHub org), the form Flathub accepts without a domain. Switch to `com.myaiware.ribox` only if `myaiware.com` is the owner's, and only before the first release, because it names the data folders
