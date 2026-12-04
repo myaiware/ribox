@@ -1,0 +1,19 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>sidebar</title></head>
+<body>
+<nav id="apps"></nav>
+<script>
+  const accounts = [
+    { id: "6f1c2a3e-0b7d-4c55-9a51-1a2b3c4d5e6f", name: "Mail", url: "https://mail.google.com/" },
+  ];
+  const nav = document.getElementById("apps");
+  for (const account of accounts) {
+    const button = document.createElement("button");
+    button.textContent = account.name;
+    button.onclick = () => window.__TAURI__.core.invoke("switch_account", { account: { id: account.id, url: account.url } });
+    nav.append(button);
+  }
+</script>
+</body>
+</html>

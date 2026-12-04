@@ -1,0 +1,1 @@
+{ "identifier": "default", "webviews": ["sidebar"], "permissions": ["core:default"] }
