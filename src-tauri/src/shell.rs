@@ -171,15 +171,6 @@ pub fn content_area(window: &Window) -> tauri::Result<(LogicalPosition<f64>, Log
     ))
 }
 
-#[cfg(target_os = "linux")]
-pub fn profile_dir(app: &AppHandle, id: Uuid) -> tauri::Result<std::path::PathBuf> {
-    Ok(app
-        .path()
-        .app_data_dir()?
-        .join("profiles")
-        .join(id.to_string()))
-}
-
 fn account_webview(
     app: &AppHandle,
     account: &Account,
@@ -200,7 +191,7 @@ fn account_webview(
     }
     #[cfg(target_os = "linux")]
     {
-        builder = builder.data_directory(profile_dir(app, account.id)?);
+        builder = builder.data_directory(crate::profiles::dir(app, account.id)?);
     }
 
     let opener = app.clone();

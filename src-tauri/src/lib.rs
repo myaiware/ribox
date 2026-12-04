@@ -13,6 +13,7 @@ mod menu;
 mod notify;
 #[cfg(feature = "probe")]
 mod probe;
+mod profiles;
 mod shell;
 mod user_agent;
 
@@ -66,6 +67,7 @@ pub fn run() {
                 shell::activate(&window, &first)?;
             }
             notify::init(app.handle());
+            tauri::async_runtime::spawn(profiles::remove_orphans(app.handle().clone()));
             let resized = window.clone();
             window.on_window_event(move |event| {
                 if let WindowEvent::Resized(_) = event {

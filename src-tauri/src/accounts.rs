@@ -40,6 +40,7 @@ struct StoreFile {
 pub struct Store {
     path: PathBuf,
     accounts: Vec<Account>,
+    read_from_disk: bool,
 }
 
 pub fn parse_url(input: &str) -> Result<Url, String> {
@@ -75,19 +76,28 @@ fn clean_color(color: &str) -> Result<String, String> {
 
 impl Store {
     pub fn load(path: PathBuf) -> Self {
-        let accounts = match fs::read(&path) {
+        let (accounts, read_from_disk) = match fs::read(&path) {
             Ok(bytes) => match serde_json::from_slice::<StoreFile>(&bytes) {
-                Ok(file) => file.accounts,
+                Ok(file) => (file.accounts, true),
                 Err(e) => {
                     let backup = path.with_extension("json.broken");
                     eprintln!("accounts file unreadable ({e}), moved to {backup:?}");
                     let _ = fs::rename(&path, backup);
-                    Vec::new()
+                    (Vec::new(), false)
                 }
             },
-            Err(_) => Vec::new(),
+            Err(_) => (Vec::new(), false),
         };
-        Self { path, accounts }
+        Self {
+            path,
+            accounts,
+            read_from_disk,
+        }
+    }
+
+    // False on first run or after a corrupt file was moved aside: then profiles on disk may still belong to accounts.
+    pub fn read_from_disk(&self) -> bool {
+        self.read_from_disk
     }
 
     pub fn accounts(&self) -> &[Account] {

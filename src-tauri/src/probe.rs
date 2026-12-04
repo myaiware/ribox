@@ -531,7 +531,7 @@ fn badges(app: &AppHandle) {
 fn discard(app: &AppHandle, id: uuid::Uuid) {
     let _ = shell::hibernate(app, id);
     let _ = app.state::<Ribox>().store.lock().unwrap().remove(id);
-    if let Err(e) = tauri::async_runtime::block_on(crate::commands::remove_profile(app, id)) {
+    if let Err(e) = tauri::async_runtime::block_on(crate::profiles::remove(app, id)) {
         println!("PROBE test profile left on disk: {e}");
     }
 }

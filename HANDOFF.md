@@ -19,6 +19,7 @@ A desktop app with Singlebox-like features (many web apps and accounts in one wi
 - `src-tauri/src/accounts.rs`: accounts in `<app data dir>/accounts.json` (atomic write, a corrupt file is moved aside), validation of name, http(s) URL and colour
 - `src-tauri/src/shell.rs`: one child webview per account, hidden when inactive, the least recently used closed above `MAX_ALIVE = 5` (shown as sleeping), favicon read from the page after load, labels `acc-<n>` per session so pages never see the account id
 - `src-tauri/src/commands.rs`: async commands for the sidebar (switch, add, update, reorder, reload, remove with profile deletion, native context menu, overlay)
+- `src-tauri/src/profiles.rs`: deletes an account's profile, retrying for 10 s because a webview that just closed can still hold it. At startup it also deletes profiles that belong to no account, but only when `accounts.json` was read (never on a first run or after a corrupt file was moved aside). Verified on macOS: the sweep deleted the five profiles earlier probes had left and kept the account's; removing an account seconds after it woke up now deletes its profile (it failed with 3 s of retries)
 - `src-tauri/src/menu.rs`: native context menu per account (reload, hibernate, mute, rename, colour, remove); on macOS an Accounts menu with Cmd+1..9, Ctrl+Tab, Ctrl+Shift+Tab, Cmd+N, Cmd+R
 - `src-tauri/src/links.rs`: a new window stays in Ribox (a Tauri window on the same profile) when it has a size, is blank, or goes to a sign-in host; other links, `mailto:` and `tel:` open in the system browser; other schemes are dropped. A blank popup that then loads a normal page is handed to the browser and closed. Popups relay `window.close()` through their title, because wry has no `webViewDidClose`
 - `src-tauri/src/badges.rs`: unread count from `on_document_title_changed`: a leading `(3)` or `[3]`, Gmail's `Inbox (3)`, or a leading `•`/`*` as a dot. Sidebar badge per account (grey when muted); app badge is the sum over unmuted accounts (`set_badge_label` on macOS, `set_badge_count` on Linux, a red dot `set_overlay_icon` on Windows)
@@ -109,7 +110,7 @@ The owner asked for the remaining steps to run unattended, with every open quest
 - [x] 4. Popups and links (next step 3)
 - [x] 5. Unread badges (next step 4)
 - [x] 6. Notifications per account, camera and microphone (next step 5), from `docs/research/notifications.md`
-- [ ] 6b. Delete profiles a failed removal left behind (seen in the notifications probe: removing an account seconds after it woke up still failed after 3 s of retries)
+- [x] 6b. Delete profiles a failed removal left behind (seen in the notifications probe: removing an account seconds after it woke up still failed after 3 s of retries)
 - [ ] 7. Linux build in Docker, Windows `cargo check`
 - [ ] 8. CI workflow (next step 7), checked with actionlint
 - [ ] 9. Fold the decisions below into this file, final report
