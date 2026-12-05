@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use crate::{
     accounts::{Account, AccountPatch},
-    background,
+    background, cache,
     shell::{self, SIDEBAR},
     Ribox, MAIN_WINDOW,
 };
@@ -43,8 +43,12 @@ pub fn popup_account_menu(window: &Window, account: &Account) -> tauri::Result<(
     let hibernate = MenuItemBuilder::with_id(format!("hibernate:{id}"), "Hibernate")
         .enabled(alive && !active)
         .build(app)?;
+    let clear_cache = MenuItemBuilder::with_id(format!("clear-cache:{id}"), "Clear Cache")
+        .enabled(alive)
+        .build(app)?;
     let menu = MenuBuilder::new(app)
         .item(&reload)
+        .item(&clear_cache)
         .item(&hibernate)
         .separator()
         .item(&mute)
@@ -124,6 +128,13 @@ pub fn handle(app: &AppHandle, event: MenuEvent) {
         "reload" => {
             if let Some(webview) = shell::webview_of(app, account_id) {
                 let _ = webview.reload();
+            }
+        }
+        "clear-cache" => {
+            if let Some(webview) = shell::webview_of(app, account_id) {
+                if let Err(e) = cache::clear(&webview) {
+                    eprintln!("could not clear the cache: {e}");
+                }
             }
         }
         "hibernate" => {
