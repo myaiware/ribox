@@ -6,6 +6,7 @@ use tauri::{
 };
 
 mod accounts;
+mod background;
 mod badges;
 mod commands;
 mod links;
@@ -39,6 +40,7 @@ pub fn run() {
             commands::remove_account,
             commands::account_menu,
             commands::set_overlay,
+            commands::quit,
         ])
         .on_menu_event(menu::handle)
         .setup(|app| {
@@ -78,18 +80,26 @@ pub fn run() {
                 }
             }
             notify::init(app.handle());
+            if let Err(e) = background::init(app.handle()) {
+                eprintln!("no tray icon, closing the window quits Ribox: {e}");
+            }
             tauri::async_runtime::spawn(profiles::remove_orphans(app.handle().clone()));
-            let resized = window.clone();
-            window.on_window_event(move |event| {
-                if let WindowEvent::Resized(_) = event {
-                    let _ = shell::relayout(&resized);
+            let main = window.clone();
+            window.on_window_event(move |event| match event {
+                WindowEvent::Resized(_) => {
+                    let _ = shell::relayout(&main);
                 }
+                WindowEvent::CloseRequested { api, .. } if background::on_close(&main) => {
+                    api.prevent_close();
+                }
+                _ => {}
             });
 
             #[cfg(feature = "probe")]
             probe::spawn(app.handle().clone());
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running Ribox");
+        .build(tauri::generate_context!())
+        .expect("error while building Ribox")
+        .run(background::on_run_event);
 }

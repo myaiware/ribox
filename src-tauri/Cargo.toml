@@ -50,3 +50,7 @@ objc2-user-notifications = { version = "0.3", default-features = false, features
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 # "d": libdbus, which tao already links on Linux, rather than a second D-Bus stack (zbus).
 notify-rust = { version = "4.19", default-features = false, features = ["d"] }
+
+# The tray icon is how a hidden window comes back on Windows.
+[target.'cfg(target_os = "windows")'.dependencies]
+tauri = { version = "=2.13.0", features = ["tray-icon"] }

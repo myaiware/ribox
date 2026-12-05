@@ -7,6 +7,7 @@ use uuid::Uuid;
 
 use crate::{
     accounts::{Account, AccountPatch},
+    background,
     shell::{self, SIDEBAR},
     Ribox, MAIN_WINDOW,
 };
@@ -52,9 +53,11 @@ pub fn popup_account_menu(window: &Window, account: &Account) -> tauri::Result<(
         .text(format!("rename:{id}"), "Rename…")
         .text(format!("color:{id}"), "Change Colour…")
         .separator()
-        .text(format!("remove:{id}"), "Remove…")
-        .build()?;
-    window.popup_menu(&menu)
+        .text(format!("remove:{id}"), "Remove…");
+    // Closing the window no longer quits, and only macOS has an app menu.
+    #[cfg(not(target_os = "macos"))]
+    let menu = menu.separator().text("quit", "Quit Ribox");
+    window.popup_menu(&menu.build()?)
 }
 
 fn nth_account(app: &AppHandle, index: usize) -> Option<Account> {
@@ -94,6 +97,8 @@ pub fn handle(app: &AppHandle, event: MenuEvent) {
     let id = event.id().as_ref();
     match id {
         "add" => return open_dialog(app, "add", None),
+        "show" => return background::show(app),
+        "quit" => return background::quit(app),
         "switch" => return open_dialog(app, "switch", None),
         "next" => return activate(app, neighbour(app, 1)),
         "previous" => return activate(app, neighbour(app, -1)),

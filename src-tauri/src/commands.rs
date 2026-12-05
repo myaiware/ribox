@@ -3,7 +3,7 @@ use uuid::Uuid;
 
 use crate::{
     accounts::{Account, AccountPatch},
-    menu, profiles,
+    background, menu, profiles,
     shell::{self, StateView},
     Ribox,
 };
@@ -114,4 +114,9 @@ pub async fn account_menu(window: Window, id: Uuid) -> Result<(), String> {
 #[tauri::command]
 pub async fn set_overlay(window: Window, open: bool) -> Result<(), String> {
     shell::set_overlay(&window, open).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn quit(app: AppHandle) {
+    background::quit(&app);
 }

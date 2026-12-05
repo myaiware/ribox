@@ -880,6 +880,34 @@ fn switcher(app: &AppHandle) {
     println!("SWITCH done");
 }
 
+// Closes the window like the close button, brings it back, then quits through the menu handler.
+fn background(app: &AppHandle) {
+    thread::sleep(Duration::from_secs(3));
+    let window = app.get_window(MAIN_WINDOW).expect("main window");
+    println!("BACKGROUND[start] visible={:?}", window.is_visible());
+    let _ = window.close();
+    thread::sleep(Duration::from_secs(2));
+    println!(
+        "BACKGROUND[closed] visible={:?} minimized={:?}",
+        window.is_visible(),
+        window.is_minimized()
+    );
+    crate::background::show(app);
+    thread::sleep(Duration::from_secs(2));
+    println!(
+        "BACKGROUND[shown] visible={:?} focused={:?}",
+        window.is_visible(),
+        window.is_focused()
+    );
+    println!("BACKGROUND[quit]");
+    crate::menu::handle(
+        app,
+        tauri::menu::MenuEvent {
+            id: tauri::menu::MenuId::new("quit"),
+        },
+    );
+}
+
 pub fn spawn(app: AppHandle) {
     let mode = std::env::var("RIBOX_PROBE").unwrap_or_default();
     thread::spawn(move || {
@@ -891,6 +919,7 @@ pub fn spawn(app: AppHandle) {
             "badges" => badges(&app),
             "notifications" => notifications(&app),
             "switcher" => switcher(&app),
+            "background" => background(&app),
             #[cfg(target_os = "macos")]
             "native" => {
                 thread::sleep(Duration::from_secs(3));

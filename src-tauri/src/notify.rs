@@ -214,9 +214,7 @@ pub fn clicked(app: &AppHandle, id: Uuid, page_id: u64) {
         return;
     };
     let was_alive = app.state::<Ribox>().shell.lock().unwrap().is_alive(id);
-    let _ = window.unminimize();
-    let _ = window.show();
-    let _ = window.set_focus();
+    crate::background::show(app);
     if shell::activate(&window, &account).is_err() || !was_alive {
         return;
     }

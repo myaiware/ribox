@@ -173,6 +173,9 @@ document.addEventListener("keydown", (event) => {
   if (event.ctrlKey && event.key.toLowerCase() === "t") {
     event.preventDefault();
     openDialog("switch");
+  } else if (event.ctrlKey && event.key.toLowerCase() === "q") {
+    event.preventDefault();
+    invoke("quit").catch(showError);
   } else if (event.ctrlKey && /^[1-9]$/.test(event.key)) {
     event.preventDefault();
     const index = Number(event.key) - 1;
