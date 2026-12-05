@@ -77,6 +77,7 @@ pub fn run() {
                     eprintln!("could not load {}: {e}", account.name);
                 }
             }
+            shell::wake_after_launch(&window);
             notify::init(app.handle());
             if let Err(e) = background::init(app.handle()) {
                 eprintln!("no tray icon, closing the window quits Ribox: {e}");

@@ -2,7 +2,7 @@
 // Each URL was opened signed out in WKWebView with the Safari UA.
 window.RIBOX_PRESETS = [
   { category: "Messaging", items: [
-    ["Messenger", "https://www.messenger.com/"],
+    ["Messenger", "https://www.facebook.com/messages/"],
     ["Telegram", "https://web.telegram.org/a/"],
     ["WhatsApp", "https://web.whatsapp.com/"],
     ["Zalo", "https://chat.zalo.me/"],

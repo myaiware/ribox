@@ -9,6 +9,8 @@ use uuid::Uuid;
 
 const FILE_VERSION: u32 = 1;
 const MAX_NAME_CHARS: usize = 64;
+// messenger.com leaves "Keep me signed in" unticked, so its sign-in ended with the app.
+const MESSENGER_URL: &str = "https://www.facebook.com/messages/";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -68,6 +70,21 @@ fn clean_name(name: &str) -> Result<String, String> {
     Ok(name.chars().take(MAX_NAME_CHARS).collect())
 }
 
+fn move_off_messenger_com(accounts: &mut [Account]) -> bool {
+    let mut moved = false;
+    for account in accounts {
+        if matches!(
+            account.url.host_str(),
+            Some("messenger.com" | "www.messenger.com")
+        ) {
+            account.url = Url::parse(MESSENGER_URL).expect("static URL");
+            account.icon = None;
+            moved = true;
+        }
+    }
+    moved
+}
+
 fn clean_color(color: &str) -> Result<String, String> {
     let hex = color.strip_prefix('#').unwrap_or_default();
     if hex.len() == 6 && hex.chars().all(|c| c.is_ascii_hexdigit()) {
@@ -91,11 +108,17 @@ impl Store {
             },
             Err(_) => (Vec::new(), false),
         };
-        Self {
+        let mut store = Self {
             path,
             accounts,
             read_from_disk,
+        };
+        if move_off_messenger_com(&mut store.accounts) {
+            if let Err(e) = store.save() {
+                eprintln!("{e}");
+            }
         }
+        store
     }
 
     // False on first run or after a corrupt file was moved aside: then profiles on disk may still belong to accounts.
@@ -273,6 +296,35 @@ mod tests {
         assert_eq!(order, [c, a, b]);
         assert!(store.reorder(&[a, b]).is_err());
         assert!(store.reorder(&[a, a, b]).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn moves_messenger_com_accounts_to_facebook_once() {
+        let (mut store, dir) = temp_store();
+        let messenger = store
+            .add("Messenger", "https://www.messenger.com/t/123", "#0b57d0")
+            .unwrap();
+        let bare = store.add("M", "messenger.com", "#0b57d0").unwrap();
+        let other = store.add("X", "https://x.com/", "#000000").unwrap();
+        store
+            .set_icon(
+                messenger.id,
+                Url::parse("https://www.messenger.com/favicon.ico").unwrap(),
+            )
+            .unwrap();
+
+        let path = dir.join("accounts.json");
+        let moved = Store::load(path.clone());
+        let urls: Vec<&str> = moved.accounts().iter().map(|a| a.url.as_str()).collect();
+        assert_eq!(urls, [MESSENGER_URL, MESSENGER_URL, "https://x.com/"]);
+        assert_eq!(moved.get(messenger.id).unwrap().icon, None);
+        assert_eq!(moved.get(bare.id).unwrap().name, "M");
+        assert_eq!(moved.get(other.id), store.get(other.id));
+
+        let saved = fs::read_to_string(&path).unwrap();
+        assert_eq!(Store::load(path).accounts(), moved.accounts());
+        assert!(!saved.contains("messenger.com"));
         fs::remove_dir_all(dir).unwrap();
     }
 

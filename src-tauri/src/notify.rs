@@ -9,10 +9,14 @@ use serde::Deserialize;
 use tauri::{AppHandle, Manager, Webview};
 use uuid::Uuid;
 
-use crate::{accounts::Account, shell, Ribox, MAIN_WINDOW};
+use crate::{
+    accounts::Account,
+    badges::{self, Unread},
+    shell, Ribox, MAIN_WINDOW,
+};
 
 pub const SHIM_JS: &str = include_str!("notify.js");
-const TAKE_JS: &str = "window.__riboxTakeNotifications ? window.__riboxTakeNotifications() : []";
+const TAKE_JS: &str = "({ n: window.__riboxTakeNotifications ? window.__riboxTakeNotifications() : [], b: window.__riboxBadge ? window.__riboxBadge() : null })";
 const POLL_EVERY: Duration = Duration::from_secs(2);
 const EVAL_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_PER_POLL: usize = 3;
@@ -31,6 +35,14 @@ struct PageNotification {
     body: String,
     #[serde(default)]
     silent: bool,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct Poll {
+    #[serde(default)]
+    n: Vec<PageNotification>,
+    #[serde(default)]
+    b: serde_json::Value,
 }
 
 #[derive(Debug)]
@@ -89,11 +101,19 @@ fn parse_identifier(identifier: &str) -> Option<(Uuid, u64)> {
     Some((account.parse().ok()?, page_id.parse().ok()?))
 }
 
-fn parse_queue(json: &str) -> Vec<PageNotification> {
-    let mut items: Vec<PageNotification> = serde_json::from_str(json).unwrap_or_default();
+fn parse_poll(json: &str) -> (Vec<PageNotification>, Unread) {
+    let Poll { n: mut items, b } = serde_json::from_str(json).unwrap_or_default();
     let skip = items.len().saturating_sub(MAX_PER_POLL);
     items.drain(..skip);
-    items
+    let badge = match b {
+        serde_json::Value::Number(n) => match n.as_f64() {
+            Some(n) if n >= 1.0 => Unread::Count(n.min(f64::from(u32::MAX)) as u32),
+            _ => Unread::None,
+        },
+        serde_json::Value::String(s) if s == "dot" => Unread::Dot,
+        _ => Unread::None,
+    };
+    (items, badge)
 }
 
 pub fn init(app: &AppHandle) {
@@ -109,6 +129,7 @@ pub fn init(app: &AppHandle) {
 }
 
 fn poll(app: &AppHandle, pending: &Pending) {
+    badges::settle(app);
     let alive = app.state::<Ribox>().shell.lock().unwrap().alive();
     pending
         .lock()
@@ -136,7 +157,12 @@ fn take(webview: &Webview, id: Uuid, label: String, pending: Pending) {
     let app = webview.app_handle().clone();
     let _ = webview.eval_with_callback(TAKE_JS, move |json| {
         pending.lock().unwrap().remove(&label);
-        let items = parse_queue(&json);
+        // Empty when the eval failed, for example mid navigation: keep the last badge.
+        if json.is_empty() {
+            return;
+        }
+        let (items, badge) = parse_poll(&json);
+        badges::on_page(&app, id, badge);
         if items.is_empty() {
             return;
         }
@@ -294,13 +320,18 @@ mod platform {
         let done = RcBlock::new(|granted: Bool, error: *mut NSError| {
             if !granted.as_bool() {
                 let reason = unsafe { error.as_ref() }
-                    .map(|error| error.localizedDescription().to_string())
+                    .map(|error| {
+                        let (domain, code) = (error.domain(), error.code());
+                        format!("{} ({domain} {code})", error.localizedDescription())
+                    })
                     .unwrap_or_else(|| "turned off in System Settings".into());
                 eprintln!("notifications are off for Ribox: {reason}");
             }
         });
         center.requestAuthorizationWithOptions_completionHandler(
-            UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
+            UNAuthorizationOptions::Alert
+                | UNAuthorizationOptions::Sound
+                | UNAuthorizationOptions::Badge,
             &done,
         );
         AVAILABLE.store(true, Ordering::Relaxed);
@@ -445,11 +476,27 @@ mod tests {
 
     #[test]
     fn keeps_the_newest_items_of_a_flood() {
-        let json = r#"[{"id":1,"title":"a"},{"id":2,"title":"b"},{"id":3},{"id":4,"title":"d","silent":true}]"#;
-        let ids: Vec<u64> = parse_queue(json).iter().map(|n| n.id).collect();
+        let json = r#"{"n":[{"id":1,"title":"a"},{"id":2,"title":"b"},{"id":3},{"id":4,"title":"d","silent":true}],"b":null}"#;
+        let (items, badge) = parse_poll(json);
+        let ids: Vec<u64> = items.iter().map(|n| n.id).collect();
         assert_eq!(ids, [2, 3, 4]);
-        assert!(parse_queue("null").is_empty());
-        assert!(parse_queue("not json").is_empty());
+        assert_eq!(badge, Unread::None);
+        assert!(parse_poll("null").0.is_empty());
+        assert!(parse_poll("not json").0.is_empty());
+    }
+
+    #[test]
+    fn reads_the_badge_a_page_reports() {
+        let badge = |json: &str| parse_poll(json).1;
+        assert_eq!(badge(r#"{"n":[],"b":7}"#), Unread::Count(7));
+        assert_eq!(badge(r#"{"n":[],"b":0}"#), Unread::None);
+        assert_eq!(badge(r#"{"n":[],"b":"dot"}"#), Unread::Dot);
+        assert_eq!(badge(r#"{"n":[],"b":-2}"#), Unread::None);
+        assert_eq!(badge(r#"{"n":[],"b":"7"}"#), Unread::None);
+        assert_eq!(badge(r#"{"n":[]}"#), Unread::None);
+        assert_eq!(badge(r#"{"b":5.0}"#), Unread::Count(5));
+        assert_eq!(badge(r#"{"b":0.5}"#), Unread::None);
+        assert_eq!(badge(r#"{"b":1e12}"#), Unread::Count(u32::MAX));
     }
 
     #[test]
