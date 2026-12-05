@@ -90,11 +90,14 @@ Not verified: a real sign-in, so whether Google blocks it ("This browser or app 
 - notify-rust on Linux uses its `d` feature (libdbus, already linked by tao) instead of zbus: 12 fewer crates (250 to 238)
 - Windows toasts: the page's title, the account name as the second line, the system sound unless the page asked for `silent` (a toast is silent unless a sound is named). Linux: `account: title` as the summary, the `suppress-sound` hint for `silent`
 
-## CI (written 2026-12-05, never run)
+## CI and releases (written 2026-12-05, never run on GitHub)
 
-- `.github/workflows/ci.yml`, on pushes to `main`, pull requests and by hand. Check job on `macos-latest`, `windows-latest` and `ubuntu-22.04`: `cargo fmt --check` (Linux only, formatting does not depend on the platform), clippy with and without `probe` (`-D warnings`, `--locked`) and `cargo test`
-- Bundle job, not on pull requests: `tauri-apps/tauri-action@v1` with the Tauri CLI pinned to 2.13.0 (without a `package.json` the action would install the newest 2.x), unsigned bundles kept as workflow artifacts. macOS builds arm64 only; signing, notarization and releases are the owner's
-- Action versions and inputs were read from each action's `action.yml` (checkout v7, setup-node v7, rust-cache v2, rust-toolchain, tauri-action v1) and the Linux packages from the Tauri docs. `actionlint` 1.7.12 (with shellcheck) reports no errors. Not verified: any run on GitHub, which needs a push
+- `.github/workflows/ci.yml`, on pushes to `main`, pull requests and by hand: `cargo fmt --check` (Linux only, formatting does not depend on the platform), clippy with and without `probe` (`-D warnings`, `--locked`) and `cargo test` on `macos-latest`, `windows-latest` and `ubuntu-22.04`
+- `.github/workflows/release.yml`: a tag `v<version>` (it must match `version` in `src-tauri/tauri.conf.json`) creates one draft GitHub release and uploads the installers to it; a manual run keeps them as workflow artifacts instead. Builds: macOS Apple Silicon and Intel (`.dmg`, both on `macos-latest`), Windows x64 (`.msi` and NSIS `.exe`), Linux x64 on `ubuntu-22.04` (`.deb`, `.rpm`, `.AppImage`). To release: bump the version, tag, push the tag, then publish the draft
+- The draft is created once before the builds: given only a tag, each tauri-action job lists releases and creates a draft when it finds none, so jobs finishing together could make two
+- Tauri CLI pinned to 2.13.0 (without a `package.json` tauri-action installs the newest 2.x). Unsigned: macOS bundles are signed ad hoc (`signingIdentity: "-"`), so macOS asks once to allow the app; Windows shows SmartScreen. Developer ID signing, notarization and Windows signing are the owner's: the bundler reads `APPLE_CERTIFICATE` and `APPLE_CERTIFICATE_PASSWORD` for the certificate, and `APPLE_ID`, `APPLE_PASSWORD` and `APPLE_TEAM_ID` (or an App Store Connect API key) for notarization, so they go from secrets into the tauri-action step's `env`
+- Built locally on macOS 27.2 arm64 with the same CLI (`CI=true npx @tauri-apps/cli@2.13.0 build --target <target>` from the repo root): Apple Silicon `Ribox.app` 4.13 MiB and `.dmg` 1.74 MiB, Intel 4.73 MiB and 1.96 MiB. Both pass `codesign --verify --deep --strict` (ad hoc, hardened runtime, camera and microphone entitlements) and `hdiutil verify`; Gatekeeper (`spctl`) rejects them, as expected without notarization. The Apple Silicon app starts; the Intel one was not run (no Rosetta here)
+- Action versions and inputs were read from each action's `action.yml` and tauri-action's source (checkout v7, setup-node v7, rust-cache v2, rust-toolchain, tauri-action v1), the Linux packages from the Tauri docs. `actionlint` 1.7.12 (with shellcheck) reports no errors. Not verified: any run on GitHub, which needs a push
 
 ## Facts checked in the tauri 2.13.0 docs and source
 
@@ -125,9 +128,9 @@ Not verified: a real sign-in, so whether Google blocks it ("This browser or app 
 
 1. The Google sign-in test in "Step 1 results": it decides whether Gmail works in Ribox at all
 2. A signed bundle in `/Applications` (the owner's Developer ID): native notifications and a real click, Cmd+T and the context menu by hand, and a camera or microphone prompt with the screen unlocked
-3. Push `feat/overnight` (nothing was pushed) so CI runs the first real Windows and Linux builds, then try the bundles there: isolation (on Linux through `data_directory`), popups, badges, notifications and their clicks
+3. Push `feat/overnight` (nothing was pushed) so CI runs the first real Windows and Linux builds, then run `release.yml` by hand (or push a tag) and try the installers there: isolation (on Linux through `data_directory`), popups, badges, notifications and their clicks, the tray on Windows
 4. Real icons from a 1024 px source with the Tauri CLI `icon` command
-5. Signing, notarization and a release workflow, which are the owner's
+5. Developer ID signing and notarization for macOS, code signing for Windows, which are the owner's
 6. The task management list in `docs/research/presets.md`: a do-not-disturb schedule, groups, zoom and user agent per account, snooze
 
 ## Overnight checklist (2026-12-05)
@@ -161,6 +164,6 @@ The owner asked for the remaining steps to run unattended, with every open quest
 - At most 5 accounts stay loaded, the others sleep and get no notifications. "Keep Awake for Notifications" exempts an account and costs one webview's memory
 - "Task management" was read as task app presets plus helpers for a small app (switcher, sleep and keep awake, unread first, mute); the ranked list is in `docs/research/presets.md`. Not built: a "Task Manager" showing memory or CPU per account, the other reading of the request
 - Linux in CI rather than Docker: OrbStack did not answer and was not restarted, because other projects use it
-- CI bundles only on `main` and by hand, unsigned, macOS arm64 only
+- Installers come from `release.yml` only (a tag gives a draft release, a manual run gives artifacts), unsigned, macOS signed ad hoc; Linux and Windows x64 only, no arm64 builds for them
 - Closing the window hides Ribox on macOS and Windows (tray icon on Windows only) and minimizes it on Linux
 - Icons are placeholders (a blue square): real ones before any release
