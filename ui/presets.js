@@ -1,0 +1,61 @@
+// Compiled from each service's own public URL, not from any third-party app catalog. No vendor logos are bundled.
+// Each URL was opened signed out in WKWebView with the Safari UA.
+window.RIBOX_PRESETS = [
+  { category: "Messaging", items: [
+    ["Messenger", "https://www.messenger.com/"],
+    ["Telegram", "https://web.telegram.org/a/"],
+    ["WhatsApp", "https://web.whatsapp.com/"],
+    ["Zalo", "https://chat.zalo.me/"],
+    ["Discord", "https://discord.com/app"],
+    ["Slack", "https://app.slack.com/client"],
+    ["Microsoft Teams", "https://teams.microsoft.com/"],
+    ["Google Chat", "https://chat.google.com/u/0/"],
+    ["Instagram", "https://www.instagram.com/direct/inbox/"],
+  ]},
+  { category: "Email", items: [
+    ["Gmail", "https://mail.google.com/mail/u/0/"],
+    ["Outlook", "https://outlook.live.com/mail/"],
+    ["Outlook (work)", "https://outlook.office.com/mail/"],
+    ["Yahoo Mail", "https://login.yahoo.com/?.done=https%3A%2F%2Fmail.yahoo.com%2F"],
+    ["Proton Mail", "https://mail.proton.me/"],
+    ["iCloud Mail", "https://www.icloud.com/mail/"],
+  ]},
+  { category: "Tasks and planning", items: [
+    ["Todoist", "https://app.todoist.com/"],
+    ["TickTick", "https://ticktick.com/signin"],
+    ["Trello", "https://trello.com/login"],
+    ["Asana", "https://app.asana.com/"],
+    ["Notion", "https://www.notion.so/login"],
+    ["ClickUp", "https://app.clickup.com/"],
+    ["Linear", "https://linear.app/login"],
+    ["Atlassian (Jira)", "https://home.atlassian.com/"],
+    ["Microsoft To Do", "https://to-do.office.com/"],
+    ["Google Tasks", "https://accounts.google.com/ServiceLogin?service=tasks&passive=1209600&continue=https://tasks.google.com/"],
+    ["Google Calendar", "https://accounts.google.com/ServiceLogin?service=cl&passive=1209600&continue=https://calendar.google.com/calendar/r"],
+  ]},
+  { category: "Notes and files", items: [
+    ["Google Keep", "https://keep.google.com/"],
+    ["Google Drive", "https://accounts.google.com/ServiceLogin?service=wise&passive=1209600&continue=https://drive.google.com/"],
+    ["Google Docs", "https://docs.google.com/"],
+    ["Evernote", "https://www.evernote.com/client/web"],
+  ]},
+  { category: "Social", items: [
+    ["Facebook", "https://www.facebook.com/"],
+    ["X", "https://x.com/"],
+    ["LinkedIn", "https://www.linkedin.com/"],
+    ["Threads", "https://www.threads.com/"],
+    ["Reddit", "https://www.reddit.com/"],
+  ]},
+  { category: "AI assistants", items: [
+    ["ChatGPT", "https://chatgpt.com/"],
+    ["Claude", "https://claude.ai/"],
+    ["Gemini", "https://gemini.google.com/"],
+    ["Perplexity", "https://www.perplexity.ai/"],
+    ["Copilot", "https://copilot.microsoft.com/"],
+  ]},
+  { category: "Work", items: [
+    ["GitHub", "https://github.com/"],
+    ["Figma", "https://www.figma.com/files/"],
+    ["YouTube Studio", "https://studio.youtube.com/"],
+  ]},
+];
