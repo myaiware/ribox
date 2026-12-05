@@ -85,10 +85,18 @@ Not verified: a real sign-in, so whether Google blocks it ("This browser or app 
 ## Windows and Linux from macOS (checked 2026-12-05)
 
 - `scripts/cross-check.sh` lints `x86_64-pc-windows-msvc` and `x86_64-unknown-linux-gnu`. tauri-build compiles a Windows resource file, so a stub `windres` (through `RC`) answers; the GTK, WebKitGTK, libsoup and D-Bus libraries are stub `.pc` files. It checks Ribox against the real crate APIs, not against the system libraries
-- tauri-build on Windows needs `src-tauri/icons/icon.ico`: a placeholder (16 and 32 px from the placeholder `icon.png`) is committed. Real icons come from the Tauri CLI `icon` command (the CLI is not installed here)
+- tauri-build on Windows needs `src-tauri/icons/icon.ico` (the app icon resource, also the window and tray icon there)
 - Docker (OrbStack) did not answer: `docker version` timed out while `orb status` said Running. It was left alone because other projects use it, so the real Linux build is the CI job (item 8)
 - notify-rust on Linux uses its `d` feature (libdbus, already linked by tao) instead of zbus: 12 fewer crates (250 to 238)
 - Windows toasts: the page's title, the account name as the second line, the system sound unless the page asked for `silent` (a toast is silent unless a sound is named). Linux: `account: title` as the summary, the `suppress-sound` hint for `silent`
+
+## App icon (2026-12-05)
+
+- Sources, paths only and no fonts: `src-tauri/icons/app-icon.svg` (Windows, Linux and every PNG: a 944 px tile on the 1024 canvas) and `src-tauri/icons/app-icon-macos.svg` (Apple's grid: an 824 px tile at 100 px with a soft shadow)
+- To regenerate: run `npx @tauri-apps/cli@2.13.0 icon src-tauri/icons/app-icon.svg -o <tmp>` and copy `32x32.png`, `128x128.png`, `128x128@2x.png`, `icon.png` and `icon.ico`; run it again on `app-icon-macos.svg` and copy only `icon.icns`. The Android, iOS and Store logos it also writes have no target here
+- The first PNG in `bundle.icon` becomes the Linux window icon, embedded as raw RGBA (tauri-codegen 2.8.0): 128 px (64 KiB) rather than 32 px, for HiDPI screens. Windows takes its window and tray icon from the `.ico` resource (largest entry)
+- Verified on macOS 27.2 with the Dark icon style (`AppleIconAppearanceTheme = RegularDark`): `NSWorkspace` draws the bundled `Ribox.app` icon as designed, teal tile included, inside the system's squircle. Test icons with a flat mid teal tile came back on a black tile there, so keep the tile dark. The Default, Clear and Tinted styles were not tried (system settings)
+- Not done: an Icon Composer icon with its own dark and tinted variants; whether Tauri's bundler can ship one was not checked
 
 ## CI and releases (written 2026-12-05, never run on GitHub)
 
@@ -129,7 +137,7 @@ Not verified: a real sign-in, so whether Google blocks it ("This browser or app 
 1. The Google sign-in test in "Step 1 results": it decides whether Gmail works in Ribox at all
 2. A signed bundle in `/Applications` (the owner's Developer ID): native notifications and a real click, Cmd+T and the context menu by hand, and a camera or microphone prompt with the screen unlocked
 3. Push `feat/overnight` (nothing was pushed) so CI runs the first real Windows and Linux builds, then run `release.yml` by hand (or push a tag) and try the installers there: isolation (on Linux through `data_directory`), popups, badges, notifications and their clicks, the tray on Windows
-4. Real icons from a 1024 px source with the Tauri CLI `icon` command
+4. An Icon Composer icon for macOS 26 and later, if Tauri's bundler learns to ship one (see "App icon")
 5. Developer ID signing and notarization for macOS, code signing for Windows, which are the owner's
 6. The task management list in `docs/research/presets.md`: a do-not-disturb schedule, groups, zoom and user agent per account, snooze
 
@@ -166,4 +174,4 @@ The owner asked for the remaining steps to run unattended, with every open quest
 - Linux in CI rather than Docker: OrbStack did not answer and was not restarted, because other projects use it
 - Installers come from `release.yml` only (a tag gives a draft release, a manual run gives artifacts), unsigned, macOS signed ad hoc; Linux and Windows x64 only, no arm64 builds for them
 - Closing the window hides Ribox on macOS and Windows (tray icon on Windows only) and minimizes it on Linux
-- Icons are placeholders (a blue square): real ones before any release
+- App icon: a cream lowercase r whose arm ends in an orange dot (an account or an unread badge) on a deep teal tile, picked from three concepts (a sidebar window, this monogram, separate tiles); see "App icon"
