@@ -16,6 +16,10 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "publisher": "myaiware",
+    "homepage": "https://github.com/myaiware/ribox",
+    "category": "Productivity",
+    "shortDescription": "All your web apps in one box, each account isolated",
     "icon": [
       "icons/128x128.png",
       "icons/32x32.png",
