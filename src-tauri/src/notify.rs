@@ -192,11 +192,7 @@ fn deliver(app: &AppHandle, id: Uuid, items: Vec<PageNotification>) {
 }
 
 fn log_only() -> bool {
-    #[cfg(feature = "probe")]
-    if std::env::var_os("RIBOX_PROBE").is_some() {
-        return true;
-    }
-    false
+    cfg!(feature = "probe") && std::env::var_os("RIBOX_PROBE").is_some()
 }
 
 pub(crate) fn now_ms() -> u128 {
