@@ -8,6 +8,7 @@ use tauri::{
 mod accounts;
 mod background;
 mod badges;
+mod cache;
 mod commands;
 mod links;
 mod menu;
