@@ -1,8 +1,17 @@
+use std::time::{Duration, Instant};
+
 use serde::{Serialize, Serializer};
 use tauri::{AppHandle, Manager, Window};
 use uuid::Uuid;
 
-use crate::{shell, Ribox, MAIN_WINDOW};
+use crate::{
+    shell::{self, Shell},
+    Ribox, MAIN_WINDOW,
+};
+
+pub const SCRIPT_JS: &str = include_str!("badge.js");
+// Facebook blinks its title between "(3) Facebook" and a message without the count.
+const BLINK_HOLD: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Unread {
@@ -18,6 +27,62 @@ impl Serialize for Unread {
             Unread::None => serializer.serialize_none(),
             Unread::Dot => serializer.serialize_str("dot"),
             Unread::Count(n) => serializer.serialize_u32(*n),
+        }
+    }
+}
+
+impl Unread {
+    fn max(self, other: Unread) -> Unread {
+        match (self, other) {
+            (Unread::Count(a), Unread::Count(b)) => Unread::Count(a.max(b)),
+            (Unread::Count(n), _) | (_, Unread::Count(n)) => Unread::Count(n),
+            (Unread::Dot, _) | (_, Unread::Dot) => Unread::Dot,
+            _ => Unread::None,
+        }
+    }
+}
+
+// What the title and the page itself last said about one account.
+#[derive(Debug, Default)]
+pub struct Badge {
+    title: Unread,
+    counted_at: Option<Instant>,
+    cleared_at: Option<Instant>,
+    page: Unread,
+}
+
+impl Badge {
+    pub fn shown(&self) -> Unread {
+        self.title.max(self.page)
+    }
+
+    pub fn on_title(&mut self, unread: Unread, now: Instant) {
+        if unread != Unread::None {
+            self.title = unread;
+            self.counted_at = Some(now);
+            self.cleared_at = None;
+        } else if self
+            .counted_at
+            .is_some_and(|at| now.duration_since(at) < BLINK_HOLD)
+        {
+            self.cleared_at.get_or_insert(now);
+        } else {
+            self.title = Unread::None;
+            self.cleared_at = None;
+        }
+    }
+
+    pub fn on_page(&mut self, unread: Unread) {
+        self.page = unread;
+    }
+
+    pub fn settle(&mut self, now: Instant) {
+        if self
+            .cleared_at
+            .is_some_and(|at| now.duration_since(at) >= BLINK_HOLD)
+        {
+            self.title = Unread::None;
+            self.cleared_at = None;
         }
     }
 }
@@ -59,12 +124,25 @@ pub fn parse(host: &str, title: &str) -> Unread {
 
 pub fn on_title(app: &AppHandle, id: Uuid, host: &str, title: &str) {
     let unread = parse(host, title);
-    let changed = app
-        .state::<Ribox>()
-        .shell
-        .lock()
-        .unwrap()
-        .set_unread(id, unread);
+    let now = Instant::now();
+    update(app, |shell| {
+        shell.update_badge(id, |badge| badge.on_title(unread, now))
+    });
+}
+
+pub fn on_page(app: &AppHandle, id: Uuid, unread: Unread) {
+    update(app, |shell| {
+        shell.update_badge(id, |badge| badge.on_page(unread))
+    });
+}
+
+pub fn settle(app: &AppHandle) {
+    let now = Instant::now();
+    update(app, |shell| shell.settle_badges(now));
+}
+
+fn update(app: &AppHandle, change: impl FnOnce(&mut Shell) -> bool) {
+    let changed = change(&mut app.state::<Ribox>().shell.lock().unwrap());
     if changed {
         shell::emit_state(app);
         refresh_app_badge(app);
@@ -85,10 +163,8 @@ pub fn refresh_app_badge(app: &AppHandle) {
             .filter(|a| !a.muted)
             .map(|a| shell.unread(a.id))
             .fold(Unread::None, |sum, unread| match (sum, unread) {
-                (Unread::Count(a), Unread::Count(b)) => Unread::Count(a + b),
-                (Unread::Count(n), _) | (_, Unread::Count(n)) => Unread::Count(n),
-                (Unread::Dot, _) | (_, Unread::Dot) => Unread::Dot,
-                _ => Unread::None,
+                (Unread::Count(a), Unread::Count(b)) => Unread::Count(a.saturating_add(b)),
+                (sum, unread) => sum.max(unread),
             })
     };
     let _ = set_app_badge(&window, total);
@@ -172,6 +248,49 @@ mod tests {
         assert_eq!(parse("discord.com", "• Discord | #general"), Unread::Dot);
         assert_eq!(parse("discord.com", "Discord"), Unread::None);
         assert_eq!(parse("example.com", "Release (2024) notes"), Unread::None);
+    }
+
+    #[test]
+    fn holds_a_count_through_a_blinking_title() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let mut badge = Badge::default();
+        badge.on_title(Unread::Count(3), at(0));
+        badge.on_title(Unread::None, at(1500));
+        badge.settle(at(2000));
+        assert_eq!(badge.shown(), Unread::Count(3));
+        badge.on_title(Unread::Count(3), at(3000));
+        badge.on_title(Unread::None, at(4500));
+        badge.settle(at(6000));
+        assert_eq!(badge.shown(), Unread::Count(3));
+        badge.settle(at(7500));
+        assert_eq!(badge.shown(), Unread::None);
+    }
+
+    #[test]
+    fn clears_at_once_when_the_count_is_old() {
+        let start = Instant::now();
+        let mut badge = Badge::default();
+        badge.on_title(Unread::Count(2), start);
+        badge.on_title(Unread::None, start + Duration::from_secs(10));
+        assert_eq!(badge.shown(), Unread::None);
+    }
+
+    #[test]
+    fn shows_the_larger_of_title_and_page() {
+        let mut badge = Badge::default();
+        badge.on_page(Unread::Count(4));
+        assert_eq!(badge.shown(), Unread::Count(4));
+        badge.on_title(Unread::Count(6), Instant::now());
+        assert_eq!(badge.shown(), Unread::Count(6));
+        badge.on_page(Unread::None);
+        assert_eq!(badge.shown(), Unread::Count(6));
+
+        let mut dot = Badge::default();
+        dot.on_page(Unread::Dot);
+        assert_eq!(dot.shown(), Unread::Dot);
+        dot.on_title(Unread::Count(1), Instant::now());
+        assert_eq!(dot.shown(), Unread::Count(1));
     }
 
     #[test]

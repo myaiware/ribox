@@ -80,7 +80,7 @@ pub async fn reload_account(app: AppHandle, id: Uuid) -> Result<(), String> {
 pub async fn remove_account(window: Window, id: Uuid) -> Result<(), String> {
     let app = window.app_handle().clone();
     let was_active = app.state::<Ribox>().shell.lock().unwrap().active() == Some(id);
-    shell::hibernate(&app, id).map_err(|e| e.to_string())?;
+    // Out of the store before its webview closes, so a webview still loading in the background sees it is gone.
     let next = {
         let ribox = app.state::<Ribox>();
         let mut store = ribox.store.lock().unwrap();
@@ -93,6 +93,7 @@ pub async fn remove_account(window: Window, id: Uuid) -> Result<(), String> {
                 .cloned()
         })
     };
+    shell::hibernate(&app, id).map_err(|e| e.to_string())?;
     if was_active {
         if let Some(next) = next {
             shell::activate(&window, &next).map_err(|e| e.to_string())?;

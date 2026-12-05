@@ -1,4 +1,8 @@
-use std::{collections::HashMap, time::Instant};
+use std::{
+    collections::HashMap,
+    thread,
+    time::{Duration, Instant},
+};
 
 use serde::Serialize;
 use tauri::{
@@ -10,7 +14,7 @@ use uuid::Uuid;
 
 use crate::{
     accounts::Account,
-    badges::{self, Unread},
+    badges::{self, Badge, Unread},
     links, notify, user_agent, Ribox,
 };
 
@@ -19,6 +23,7 @@ pub const SIDEBAR_WIDTH: f64 = 64.0;
 const ACCOUNT_PREFIX: &str = "acc-";
 const MAX_ALIVE: usize = 5;
 const MAX_ICON_URL_LEN: usize = 16 * 1024;
+const LAUNCH_WAKE_PAUSE: Duration = Duration::from_secs(2);
 
 const FAVICON_JS: &str = r#"(() => {
   const size = l => Math.max(0, ...String(l.getAttribute('sizes') || '').split(/\s+/).map(s => parseInt(s, 10) || 0));
@@ -35,7 +40,7 @@ pub struct Shell {
     next_label: u64,
     active: Option<Uuid>,
     overlay: bool,
-    unread: HashMap<Uuid, Unread>,
+    badges: HashMap<Uuid, Badge>,
 }
 
 impl Shell {
@@ -48,11 +53,28 @@ impl Shell {
     }
 
     pub fn unread(&self, id: Uuid) -> Unread {
-        self.unread.get(&id).copied().unwrap_or_default()
+        self.badges.get(&id).map(Badge::shown).unwrap_or_default()
     }
 
-    pub fn set_unread(&mut self, id: Uuid, unread: Unread) -> bool {
-        self.unread.insert(id, unread) != Some(unread)
+    // True when the badge shown for the account changed. A closed webview reports nothing.
+    pub fn update_badge(&mut self, id: Uuid, change: impl FnOnce(&mut Badge)) -> bool {
+        if !self.is_alive(id) {
+            return false;
+        }
+        let badge = self.badges.entry(id).or_default();
+        let before = badge.shown();
+        change(badge);
+        badge.shown() != before
+    }
+
+    pub fn settle_badges(&mut self, now: Instant) -> bool {
+        let mut changed = false;
+        for badge in self.badges.values_mut() {
+            let before = badge.shown();
+            badge.settle(now);
+            changed |= badge.shown() != before;
+        }
+        changed
     }
 
     pub fn label(&self, id: Uuid) -> Option<&str> {
@@ -75,6 +97,10 @@ impl Shell {
         let label = format!("{ACCOUNT_PREFIX}{}", self.next_label);
         self.labels.insert(id, label.clone());
         label
+    }
+
+    fn has_room(&self, awake: &[Uuid]) -> bool {
+        self.labels.keys().filter(|id| !awake.contains(id)).count() < MAX_ALIVE
     }
 
     // Accounts kept awake never sleep and do not count against MAX_ALIVE.
@@ -102,8 +128,16 @@ impl Shell {
         evicted
     }
 
+    // Leaves the account alone when another caller gave it a new webview meanwhile.
+    fn forget_label(&mut self, id: Uuid, label: &str) {
+        if self.label(id) == Some(label) {
+            self.forget(id);
+        }
+    }
+
     pub fn forget(&mut self, id: Uuid) -> Option<String> {
         self.used.remove(&id);
+        self.badges.remove(&id);
         if self.active == Some(id) {
             self.active = None;
         }
@@ -203,6 +237,7 @@ fn account_webview(
     let opener = app.clone();
     builder = builder
         .initialization_script(links::POPUP_CLOSE_JS)
+        .initialization_script(badges::SCRIPT_JS)
         .initialization_script_for_all_frames(notify::SHIM_JS)
         .on_permission_request(|_, kind| permission(kind))
         .on_navigation(links::on_navigation)
@@ -296,11 +331,13 @@ pub fn activate(window: &Window, account: &Account) -> tauri::Result<()> {
         None => {
             let (position, size) = content_area(window)?;
             let created = account_webview(app, account, &label)
-                .and_then(|builder| window.add_child(builder, position, size));
+                .and_then(|builder| window.add_child(builder, position, size))
+                // wake() may have created this label meanwhile.
+                .or_else(|e| app.get_webview(&label).ok_or(e));
             match created {
                 Ok(webview) => webview,
                 Err(e) => {
-                    ribox.shell.lock().unwrap().forget(account.id);
+                    ribox.shell.lock().unwrap().forget_label(account.id, &label);
                     return Err(e);
                 }
             }
@@ -313,6 +350,9 @@ pub fn activate(window: &Window, account: &Account) -> tauri::Result<()> {
         webview.set_focus()?;
     }
     emit_state(app);
+    if !evicted.is_empty() {
+        badges::refresh_app_badge(app);
+    }
     Ok(())
 }
 
@@ -335,19 +375,73 @@ pub fn wake(window: &Window, account: &Account) -> tauri::Result<()> {
         .and_then(|builder| window.add_child(builder, off_screen, size));
     let webview = match created {
         Ok(webview) => webview,
+        // activate() created this label meanwhile.
+        Err(_) if app.get_webview(&label).is_some() => return Ok(()),
         Err(e) => {
-            app.state::<Ribox>()
-                .shell
-                .lock()
-                .unwrap()
-                .forget(account.id);
+            ribox.shell.lock().unwrap().forget_label(account.id, &label);
             return Err(e);
         }
     };
+    // The account may have been removed, hibernated or evicted while this webview loaded.
+    let kept = {
+        let store = ribox.store.lock().unwrap();
+        let mut shell = ribox.shell.lock().unwrap();
+        let kept = store.get(account.id).is_some() && shell.label(account.id) == Some(&label);
+        if !kept {
+            shell.forget_label(account.id, &label);
+        }
+        kept
+    };
+    if !kept {
+        return webview.close();
+    }
     webview.hide()?;
     webview.set_position(position)?;
+    // Checked after the hide, so the hide cannot undo a show from activate() meanwhile.
+    let opened = {
+        let shell = ribox.shell.lock().unwrap();
+        shell.active() == Some(account.id) && !shell.overlay
+    };
+    if opened {
+        webview.show()?;
+        webview.set_focus()?;
+    }
     emit_state(app);
     Ok(())
+}
+
+// Loads further accounts after launch, one at a time, so their badges show without a click.
+pub fn wake_after_launch(window: &Window) {
+    let window = window.clone();
+    let spawned = thread::Builder::new()
+        .name("ribox-wake".into())
+        .spawn(move || {
+            let app = window.app_handle();
+            let ids: Vec<Uuid> = {
+                let ribox = app.state::<Ribox>();
+                let store = ribox.store.lock().unwrap();
+                store.accounts().iter().map(|a| a.id).collect()
+            };
+            for id in ids {
+                if app.state::<Ribox>().shell.lock().unwrap().is_alive(id) {
+                    continue;
+                }
+                thread::sleep(LAUNCH_WAKE_PAUSE);
+                let awake = kept_awake(app);
+                if !app.state::<Ribox>().shell.lock().unwrap().has_room(&awake) {
+                    break;
+                }
+                let account = app.state::<Ribox>().store.lock().unwrap().get(id).cloned();
+                if let Some(account) = account {
+                    if let Err(e) = wake(&window, &account) {
+                        eprintln!("could not load {}: {e}", account.name);
+                    }
+                }
+            }
+        });
+    if let Err(e) = spawned {
+        eprintln!("accounts will load when clicked: {e}");
+    }
 }
 
 pub fn hibernate(app: &AppHandle, id: Uuid) -> tauri::Result<()> {
@@ -356,6 +450,7 @@ pub fn hibernate(app: &AppHandle, id: Uuid) -> tauri::Result<()> {
         webview.close()?;
     }
     emit_state(app);
+    badges::refresh_app_badge(app);
     Ok(())
 }
 
@@ -470,6 +565,49 @@ mod tests {
         assert_eq!(display_host(&url), "calendar.google.com");
         let plain = Url::parse("https://app.todoist.com/").unwrap();
         assert_eq!(display_host(&plain), "app.todoist.com");
+    }
+
+    #[test]
+    fn badges_belong_to_live_webviews_only() {
+        let mut shell = Shell::default();
+        let id = Uuid::new_v4();
+        assert!(!shell.update_badge(id, |badge| badge.on_page(Unread::Count(2))));
+        assert_eq!(shell.unread(id), Unread::None);
+
+        shell.label_for(id);
+        assert!(shell.update_badge(id, |badge| badge.on_page(Unread::Count(2))));
+        assert!(!shell.update_badge(id, |badge| badge.on_page(Unread::Count(2))));
+        assert_eq!(shell.unread(id), Unread::Count(2));
+
+        shell.forget(id);
+        assert_eq!(shell.unread(id), Unread::None);
+    }
+
+    #[test]
+    fn leaves_room_for_the_sleepable_limit_only() {
+        let mut shell = Shell::default();
+        let awake = Uuid::new_v4();
+        shell.label_for(awake);
+        for _ in 0..MAX_ALIVE - 1 {
+            shell.label_for(Uuid::new_v4());
+        }
+        assert!(shell.has_room(&[awake]));
+        shell.label_for(Uuid::new_v4());
+        assert!(!shell.has_room(&[awake]));
+        assert!(!shell.has_room(&[]));
+    }
+
+    #[test]
+    fn forgets_a_label_only_while_it_is_still_the_accounts() {
+        let mut shell = Shell::default();
+        let id = Uuid::new_v4();
+        let first = shell.label_for(id);
+        shell.forget(id);
+        let second = shell.label_for(id);
+        shell.forget_label(id, &first);
+        assert_eq!(shell.label(id), Some(second.as_str()));
+        shell.forget_label(id, &second);
+        assert!(!shell.is_alive(id));
     }
 
     #[test]
