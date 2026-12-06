@@ -80,7 +80,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # The CLI sees the Windows-only tray-icon and makes the deb depend on this tray library; Debian 12 only ships Ayatana's.
+      # The CLI sees the tray-icon meant for macOS and Windows and makes the deb depend on this tray library; Debian 12 only ships Ayatana's.
       - name: Install Linux libraries
         if: runner.os == 'Linux'
         run: |

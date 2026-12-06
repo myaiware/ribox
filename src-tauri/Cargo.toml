@@ -57,9 +57,11 @@ objc2-web-kit = { version = "0.3", default-features = false, features = [
 # "d": libdbus, which tao already links on Linux, rather than a second D-Bus stack (zbus).
 notify-rust = { version = "4.19", default-features = false, features = ["d"] }
 
-# The tray icon is how a hidden window comes back on Windows.
-[target.'cfg(target_os = "windows")'.dependencies]
+# The tray icon shows the unread count and brings a hidden window back.
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 tauri = { version = "=2.13.0", features = ["tray-icon"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
 # The versions wry uses, so its WebView2 controller type is the one these crates name.
 webview2-com = "0.39"
 windows-core = "0.62"
