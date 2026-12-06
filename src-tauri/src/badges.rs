@@ -168,16 +168,23 @@ pub fn refresh_app_badge(app: &AppHandle) {
             })
     };
     let _ = set_app_badge(&window, total);
+    crate::background::show_unread(app, total);
 }
 
+// What macOS shows on the Dock icon and beside the menu bar icon.
 #[cfg(target_os = "macos")]
-fn set_app_badge(window: &Window, total: Unread) -> tauri::Result<()> {
-    window.set_badge_label(match total {
+pub fn label(total: Unread) -> Option<String> {
+    match total {
         Unread::None => None,
         Unread::Dot => Some("•".into()),
         Unread::Count(n) if n > 99 => Some("99+".into()),
         Unread::Count(n) => Some(n.to_string()),
-    })
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn set_app_badge(window: &Window, total: Unread) -> tauri::Result<()> {
+    window.set_badge_label(label(total))
 }
 
 #[cfg(target_os = "linux")]
@@ -193,19 +200,48 @@ fn set_app_badge(window: &Window, total: Unread) -> tauri::Result<()> {
     window.set_overlay_icon((total != Unread::None).then(red_dot))
 }
 
+#[cfg(any(target_os = "windows", test))]
+const RED: [u8; 3] = [0xd9, 0x30, 0x25];
+
 #[cfg(target_os = "windows")]
 fn red_dot() -> tauri::image::Image<'static> {
     const SIZE: u32 = 16;
+    let mut rgba = vec![0; (SIZE * SIZE * 4) as usize];
     let center = (SIZE as f32 - 1.0) / 2.0;
-    let mut rgba = Vec::with_capacity((SIZE * SIZE * 4) as usize);
-    for y in 0..SIZE {
-        for x in 0..SIZE {
-            let distance = ((x as f32 - center).powi(2) + (y as f32 - center).powi(2)).sqrt();
-            let alpha = ((center + 0.5 - distance).clamp(0.0, 1.0) * 255.0) as u8;
-            rgba.extend_from_slice(&[0xd9, 0x30, 0x25, alpha]);
-        }
-    }
+    paint_disc(&mut rgba, SIZE, (center, center), center + 0.5, RED);
     tauri::image::Image::new_owned(rgba, SIZE, SIZE)
+}
+
+#[cfg(any(target_os = "windows", test))]
+pub fn with_dot(icon: &tauri::image::Image<'_>) -> tauri::image::Image<'static> {
+    let (width, height) = (icon.width(), icon.height());
+    let mut rgba = icon.rgba().to_vec();
+    let side = width.min(height) as f32;
+    let radius = side * 0.25;
+    let center = (width as f32 - radius - side * 0.06, radius + side * 0.06);
+    paint_disc(&mut rgba, width, center, radius + side * 0.06, [0xff; 3]);
+    paint_disc(&mut rgba, width, center, radius, RED);
+    tauri::image::Image::new_owned(rgba, width, height)
+}
+
+// Paints an opaque disc over straight alpha RGBA, with a one pixel soft edge.
+#[cfg(any(target_os = "windows", test))]
+fn paint_disc(rgba: &mut [u8], width: u32, center: (f32, f32), radius: f32, color: [u8; 3]) {
+    for (i, pixel) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let (x, y) = ((i as u32 % width) as f32, (i as u32 / width) as f32);
+        let distance = ((x - center.0).powi(2) + (y - center.1).powi(2)).sqrt();
+        let cover = (radius - distance).clamp(0.0, 1.0);
+        if cover == 0.0 {
+            continue;
+        }
+        let below = f32::from(pixel[3]) / 255.0 * (1.0 - cover);
+        let alpha = cover + below;
+        for (channel, value) in pixel[..3].iter_mut().zip(color) {
+            *channel =
+                ((f32::from(value) * cover + f32::from(*channel) * below) / alpha).round() as u8;
+        }
+        pixel[3] = (alpha * 255.0).round() as u8;
+    }
 }
 
 #[cfg(test)]
@@ -291,6 +327,28 @@ mod tests {
         assert_eq!(dot.shown(), Unread::Dot);
         dot.on_title(Unread::Count(1), Instant::now());
         assert_eq!(dot.shown(), Unread::Count(1));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn labels_cap_at_99() {
+        assert_eq!(label(Unread::None), None);
+        assert_eq!(label(Unread::Dot).as_deref(), Some("•"));
+        assert_eq!(label(Unread::Count(7)).as_deref(), Some("7"));
+        assert_eq!(label(Unread::Count(120)).as_deref(), Some("99+"));
+    }
+
+    #[test]
+    fn rings_a_red_dot_in_the_tray_icon_corner() {
+        let blue = [0x13, 0x73, 0xe8, 0xff];
+        for background in [blue, [0; 4]] {
+            let icon = tauri::image::Image::new_owned(background.repeat(32 * 32), 32, 32);
+            let dotted = with_dot(&icon);
+            let pixel = |x: u32, y: u32| dotted.rgba()[((y * 32 + x) * 4) as usize..][..4].to_vec();
+            assert_eq!(pixel(22, 10), [0xd9, 0x30, 0x25, 0xff]);
+            assert_eq!(pixel(22, 1), [0xff, 0xff, 0xff, 0xff]);
+            assert_eq!(pixel(4, 28), background);
+        }
     }
 
     #[test]
