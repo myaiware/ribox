@@ -51,11 +51,15 @@ pub async fn add_account(
 
 #[tauri::command]
 pub async fn update_account(app: AppHandle, id: Uuid, patch: AccountPatch) -> Result<(), String> {
+    let sound_changed = patch.sound_muted.is_some();
     app.state::<Ribox>()
         .store
         .lock()
         .unwrap()
         .update(id, patch)?;
+    if sound_changed {
+        shell::apply_sound(&app, id);
+    }
     shell::emit_state(&app);
     crate::badges::refresh_app_badge(&app);
     Ok(())

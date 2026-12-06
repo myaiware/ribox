@@ -33,6 +33,9 @@ pub fn popup_account_menu(window: &Window, account: &Account) -> tauri::Result<(
     let mute = CheckMenuItemBuilder::with_id(format!("mute:{id}"), "Mute Notifications")
         .checked(account.muted)
         .build(app)?;
+    let sound = CheckMenuItemBuilder::with_id(format!("sound:{id}"), "Mute Sound")
+        .checked(account.sound_muted)
+        .build(app)?;
     let awake =
         CheckMenuItemBuilder::with_id(format!("awake:{id}"), "Keep Awake for Notifications")
             .checked(account.keep_awake)
@@ -52,6 +55,7 @@ pub fn popup_account_menu(window: &Window, account: &Account) -> tauri::Result<(
         .item(&hibernate)
         .separator()
         .item(&mute)
+        .item(&sound)
         .item(&awake)
         .separator()
         .text(format!("rename:{id}"), "Rename…")
@@ -152,6 +156,19 @@ pub fn handle(app: &AppHandle, event: MenuEvent) {
             drop(store);
             shell::emit_state(app);
             crate::badges::refresh_app_badge(app);
+        }
+        "sound" => {
+            let ribox = app.state::<Ribox>();
+            let mut store = ribox.store.lock().unwrap();
+            let sound_muted = store.get(account_id).is_some_and(|a| a.sound_muted);
+            let patch = AccountPatch {
+                sound_muted: Some(!sound_muted),
+                ..Default::default()
+            };
+            let _ = store.update(account_id, patch);
+            drop(store);
+            shell::apply_sound(app, account_id);
+            shell::emit_state(app);
         }
         "awake" => {
             let ribox = app.state::<Ribox>();

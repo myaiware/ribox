@@ -45,6 +45,10 @@ button { font: inherit; color: inherit; }
 .tile:hover .avatar { filter: brightness(1.08); }
 .tile[aria-selected="true"] .avatar { box-shadow: 0 0 0 var(--ring) var(--rail-bg), 0 0 0 calc(var(--ring) * 2) var(--account, #4a5568); }
 .tile.sleeping .avatar { opacity: .55; }
+.sound-off { position: absolute; left: -4px; bottom: -4px; display: grid; place-items: center; width: 16px; height: 16px; border-radius: 999px; background: var(--surface); color: var(--fg-muted); box-shadow: 0 0 0 var(--ring) var(--rail-bg); }
+.sound-off svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.sound-off .speaker { fill: currentColor; stroke: none; }
+.switch-row .sound-off { position: static; flex: none; width: auto; height: auto; background: none; box-shadow: none; }
 .favicon { position: absolute; right: -4px; bottom: -4px; width: 18px; height: 18px; padding: 1px; border-radius: 6px; background: var(--surface); box-shadow: 0 0 0 var(--ring) var(--rail-bg); object-fit: contain; }
 
 .badge { position: absolute; top: 2px; right: 8px; min-width: var(--badge-h); height: var(--badge-h); padding: 0 5px; border-radius: 999px; background: var(--badge-bg); color: var(--badge-fg); box-shadow: 0 0 0 var(--ring) var(--rail-bg); font: 700 11px/var(--badge-h) var(--font); font-variant-numeric: tabular-nums; text-align: center; }
