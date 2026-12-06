@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 use uuid::Uuid;
 
+use crate::focus::{self, QuietHours};
+
 const FILE_VERSION: u32 = 1;
 const MAX_NAME_CHARS: usize = 64;
 // messenger.com leaves "Keep me signed in" unticked, so its sign-in ended with the app.
@@ -25,6 +27,8 @@ pub struct Account {
     pub sound_muted: bool,
     #[serde(default)]
     pub keep_awake: bool,
+    #[serde(default)]
+    pub focus_allowed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<Url>,
 }
@@ -37,17 +41,22 @@ pub struct AccountPatch {
     pub muted: Option<bool>,
     pub sound_muted: Option<bool>,
     pub keep_awake: Option<bool>,
+    pub focus_allowed: Option<bool>,
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct StoreFile {
     version: u32,
     accounts: Vec<Account>,
+    #[serde(default, deserialize_with = "focus::lenient")]
+    quiet_hours: QuietHours,
 }
 
 pub struct Store {
     path: PathBuf,
     accounts: Vec<Account>,
+    quiet_hours: QuietHours,
     read_from_disk: bool,
 }
 
@@ -99,21 +108,22 @@ fn clean_color(color: &str) -> Result<String, String> {
 
 impl Store {
     pub fn load(path: PathBuf) -> Self {
-        let (accounts, read_from_disk) = match fs::read(&path) {
+        let (accounts, quiet_hours, read_from_disk) = match fs::read(&path) {
             Ok(bytes) => match serde_json::from_slice::<StoreFile>(&bytes) {
-                Ok(file) => (file.accounts, true),
+                Ok(file) => (file.accounts, file.quiet_hours, true),
                 Err(e) => {
                     let backup = path.with_extension("json.broken");
                     eprintln!("accounts file unreadable ({e}), moved to {backup:?}");
                     let _ = fs::rename(&path, backup);
-                    (Vec::new(), false)
+                    (Vec::new(), QuietHours::default(), false)
                 }
             },
-            Err(_) => (Vec::new(), false),
+            Err(_) => (Vec::new(), QuietHours::default(), false),
         };
         let mut store = Self {
             path,
             accounts,
+            quiet_hours,
             read_from_disk,
         };
         if move_off_messenger_com(&mut store.accounts) {
@@ -131,6 +141,15 @@ impl Store {
 
     pub fn accounts(&self) -> &[Account] {
         &self.accounts
+    }
+
+    pub fn quiet_hours(&self) -> QuietHours {
+        self.quiet_hours
+    }
+
+    pub fn set_quiet_hours(&mut self, quiet: QuietHours) -> Result<(), String> {
+        let old = std::mem::replace(&mut self.quiet_hours, quiet.check()?);
+        self.save().inspect_err(|_| self.quiet_hours = old)
     }
 
     pub fn get(&self, id: Uuid) -> Option<&Account> {
@@ -153,6 +172,7 @@ impl Store {
             muted: false,
             sound_muted: false,
             keep_awake: false,
+            focus_allowed: false,
             icon: None,
         };
         self.accounts.push(account.clone());
@@ -178,6 +198,9 @@ impl Store {
         }
         if let Some(keep_awake) = patch.keep_awake {
             account.keep_awake = keep_awake;
+        }
+        if let Some(focus_allowed) = patch.focus_allowed {
+            account.focus_allowed = focus_allowed;
         }
         let account = account.clone();
         self.save()?;
@@ -224,6 +247,7 @@ impl Store {
             &StoreFile {
                 version: FILE_VERSION,
                 accounts: self.accounts.clone(),
+                quiet_hours: self.quiet_hours,
             },
         )
         .map_err(|e| format!("could not save accounts: {e}"))
@@ -283,12 +307,14 @@ mod tests {
             muted: Some(true),
             sound_muted: Some(true),
             keep_awake: Some(true),
+            focus_allowed: Some(true),
             ..Default::default()
         };
         let updated = store.update(a.id, patch).unwrap();
         assert_eq!((updated.name.as_str(), updated.muted), ("B", true));
         let reloaded = Store::load(dir.join("accounts.json"));
-        assert!(reloaded.accounts()[0].keep_awake && reloaded.accounts()[0].sound_muted);
+        let saved = &reloaded.accounts()[0];
+        assert!(saved.keep_awake && saved.sound_muted && saved.focus_allowed);
         assert_eq!(store.remove(a.id).unwrap().id, a.id);
         assert!(store.remove(a.id).is_err());
         fs::remove_dir_all(dir).unwrap();
@@ -334,6 +360,45 @@ mod tests {
         let saved = fs::read_to_string(&path).unwrap();
         assert_eq!(Store::load(path).accounts(), moved.accounts());
         assert!(!saved.contains("messenger.com"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn saves_quiet_hours_and_survives_a_bad_value() {
+        let (mut store, dir) = temp_store();
+        store.add("A", "https://a.example", "#000000").unwrap();
+        let path = dir.join("accounts.json");
+        assert_eq!(
+            Store::load(path.clone()).quiet_hours(),
+            QuietHours::default()
+        );
+
+        let quiet = QuietHours {
+            enabled: true,
+            start: 21 * 60 + 30,
+            end: 6 * 60,
+            days: 0b001_1111,
+        };
+        store.set_quiet_hours(quiet).unwrap();
+        assert_eq!(Store::load(path.clone()).quiet_hours(), quiet);
+        let no_days = QuietHours { days: 0, ..quiet };
+        assert!(store.set_quiet_hours(no_days).is_err());
+        assert_eq!(store.quiet_hours(), quiet);
+
+        let blocker = path.with_extension("json.tmp");
+        fs::create_dir(&blocker).unwrap();
+        let unsaved = QuietHours { start: 0, ..quiet };
+        assert!(store.set_quiet_hours(unsaved).is_err());
+        assert_eq!(store.quiet_hours(), quiet);
+        fs::remove_dir(&blocker).unwrap();
+
+        let broken = fs::read_to_string(&path)
+            .unwrap()
+            .replace("\"start\": 1290", "\"start\": 99999");
+        fs::write(&path, broken).unwrap();
+        let reloaded = Store::load(path);
+        assert_eq!(reloaded.accounts().len(), 1);
+        assert_eq!(reloaded.quiet_hours(), QuietHours::default());
         fs::remove_dir_all(dir).unwrap();
     }
 

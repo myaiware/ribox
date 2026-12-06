@@ -10,6 +10,7 @@ mod background;
 mod badges;
 mod cache;
 mod commands;
+mod focus;
 mod links;
 mod mailto;
 mod menu;
@@ -27,6 +28,7 @@ pub const MAIN_WINDOW: &str = "main";
 pub struct Ribox {
     pub store: Mutex<Store>,
     pub shell: Mutex<Shell>,
+    pub focus: Mutex<focus::Focus>,
 }
 
 pub fn run() {
@@ -41,6 +43,8 @@ pub fn run() {
             commands::remove_account,
             commands::account_menu,
             commands::set_overlay,
+            commands::focus_menu,
+            commands::set_quiet_hours,
             commands::quit,
         ])
         .on_menu_event(menu::handle)
@@ -56,6 +60,7 @@ pub fn run() {
             app.manage(Ribox {
                 store: Mutex::new(store),
                 shell: Mutex::default(),
+                focus: Mutex::default(),
             });
 
             #[cfg(target_os = "macos")]

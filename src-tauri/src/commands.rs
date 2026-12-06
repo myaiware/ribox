@@ -3,7 +3,9 @@ use uuid::Uuid;
 
 use crate::{
     accounts::{Account, AccountPatch},
-    background, menu, profiles,
+    background,
+    focus::{self, QuietHours},
+    menu, profiles,
     shell::{self, StateView},
     Ribox,
 };
@@ -51,14 +53,14 @@ pub async fn add_account(
 
 #[tauri::command]
 pub async fn update_account(app: AppHandle, id: Uuid, patch: AccountPatch) -> Result<(), String> {
-    let sound_changed = patch.sound_muted.is_some();
+    let sound_changed = patch.sound_muted.is_some() || patch.focus_allowed.is_some();
     app.state::<Ribox>()
         .store
         .lock()
         .unwrap()
         .update(id, patch)?;
     if sound_changed {
-        shell::apply_sound(&app, id);
+        shell::reconcile_sounds(&app);
     }
     shell::emit_state(&app);
     crate::badges::refresh_app_badge(&app);
@@ -119,6 +121,16 @@ pub async fn account_menu(window: Window, id: Uuid) -> Result<(), String> {
 #[tauri::command]
 pub async fn set_overlay(window: Window, open: bool) -> Result<(), String> {
     shell::set_overlay(&window, open).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn focus_menu(window: Window) -> Result<(), String> {
+    menu::popup_focus_menu(&window).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn set_quiet_hours(app: AppHandle, quiet: QuietHours) -> Result<(), String> {
+    focus::set_quiet_hours(&app, quiet)
 }
 
 #[tauri::command]

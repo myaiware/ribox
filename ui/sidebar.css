@@ -10,6 +10,7 @@
   --fg: #1f2328; --fg-muted: #656d76; --focus: #0a64d6;
   --badge-bg: #d93025; --badge-fg: #fff; --badge-muted-bg: #6b7280;
   --danger: #c5221f; --backdrop: rgba(0, 0, 0, .35);
+  --moon: #5e5ce6; --moon-bg: rgba(94, 92, 230, .14);
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -18,6 +19,7 @@
     --fg: #e6e8eb; --fg-muted: #9aa1ab; --focus: #5aa2ff;
     --badge-bg: #ff6b60; --badge-fg: #1a1a1a; --badge-muted-bg: #8b93a1;
     --danger: #ff8a80; --backdrop: rgba(0, 0, 0, .55);
+    --moon: #8e8cff; --moon-bg: rgba(142, 140, 255, .18);
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -59,11 +61,13 @@ button { font: inherit; color: inherit; }
 .tile.dragging .avatar { box-shadow: 0 6px 16px rgba(0, 0, 0, .25); }
 .drop-line { position: absolute; left: 12px; right: 12px; height: 2px; border-radius: 2px; background: var(--focus); pointer-events: none; }
 
-.add, .find { display: grid; place-items: center; width: var(--tile); height: var(--tile); margin: 8px auto 0; border: 1.5px dashed var(--fg-muted); border-radius: var(--tile-r); background: none; color: var(--fg-muted); cursor: pointer; transition: background var(--dur) var(--ease), color var(--dur) var(--ease); }
-.find { border-color: transparent; }
-.add:hover, .find:hover { background: var(--hover); color: var(--fg); }
-.add:focus-visible, .find:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.add svg, .find svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.add, .find, .focus { display: grid; place-items: center; width: var(--tile); height: var(--tile); margin: 8px auto 0; border: 1.5px dashed var(--fg-muted); border-radius: var(--tile-r); background: none; color: var(--fg-muted); cursor: pointer; transition: background var(--dur) var(--ease), color var(--dur) var(--ease); }
+.find, .focus { border-color: transparent; }
+.add:hover, .find:hover, .focus:hover { background: var(--hover); color: var(--fg); }
+.add:focus-visible, .find:focus-visible, .focus:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.add svg, .find svg, .focus svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.focus.on, .focus.on:hover { background: var(--moon-bg); color: var(--moon); }
+.focus.on svg { fill: currentColor; }
 
 dialog { width: min(560px, calc(100vw - var(--rail-w) - 48px)); max-height: calc(100vh - 48px); margin: auto; transform: translateX(calc(var(--rail-w) / 2)); padding: 0; border: 1px solid var(--sep); border-radius: 14px; background: var(--surface); color: var(--fg); box-shadow: 0 24px 64px rgba(0, 0, 0, .3); -webkit-user-select: text; user-select: text; }
 dialog::backdrop { background: var(--backdrop); }
@@ -109,6 +113,16 @@ legend { padding: 0 0 4px; }
 .switch-row .count.dot { min-width: 8px; width: 8px; height: 8px; padding: 0; }
 .switch-row.muted .count { background: var(--badge-muted-bg); }
 .switch-row .note { flex: none; color: var(--fg-muted); font-size: 11px; }
+
+.quiet-section { display: flex; flex-direction: column; gap: 12px; }
+.check { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.times { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.days { display: flex; flex-wrap: wrap; gap: 6px; }
+.day { min-width: 48px; padding: 6px 8px; border: 1px solid var(--sep); border-radius: 8px; background: none; font-weight: 400; cursor: pointer; }
+.day:hover { background: var(--hover); }
+.day[aria-pressed="true"] { border-color: var(--focus); background: var(--selected); font-weight: 600; }
+.day:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.quiet-section.off .times, .quiet-section.off fieldset { opacity: .55; }
 
 .error { margin: 0; color: var(--danger); }
 .actions { display: flex; justify-content: flex-end; gap: 8px; margin: 4px 0 0; padding: 0; }

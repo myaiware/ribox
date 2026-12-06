@@ -45,20 +45,11 @@ pub fn on_run_event(app: &AppHandle, event: RunEvent) {
 
 #[cfg(not(target_os = "linux"))]
 pub fn init(app: &AppHandle) -> tauri::Result<()> {
-    use tauri::{
-        menu::MenuBuilder,
-        tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    };
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
-    // Clicks on these items reach `menu::handle`, like every menu event.
-    let menu = MenuBuilder::new(app)
-        .text("show", "Show Ribox")
-        .separator()
-        .text("quit", "Quit Ribox")
-        .build()?;
     let mut tray = TrayIconBuilder::with_id(TRAY)
         .tooltip(tooltip(Unread::None))
-        .menu(&menu)
+        .menu(&tray_menu(app)?)
         .show_menu_on_left_click(false)
         .on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click {
@@ -86,6 +77,36 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
 pub fn init(_: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
+
+// Clicks on these items reach `menu::handle`, like every menu event.
+#[cfg(not(target_os = "linux"))]
+fn tray_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    let status = crate::focus::status(app);
+    tauri::menu::MenuBuilder::new(app)
+        .text("show", "Show Ribox")
+        .separator()
+        .item(&crate::menu::focus_submenu(app, Some(&status))?)
+        .separator()
+        .text("quit", "Quit Ribox")
+        .build()
+}
+
+// The Focus line in the tray menu follows the state.
+#[cfg(not(target_os = "linux"))]
+pub fn refresh_menu(app: &AppHandle) {
+    let Some(tray) = app.tray_by_id(TRAY) else {
+        return;
+    };
+    match tray_menu(app) {
+        Ok(menu) => {
+            let _ = tray.set_menu(Some(menu));
+        }
+        Err(e) => eprintln!("could not update the tray menu: {e}"),
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn refresh_menu(_: &AppHandle) {}
 
 // macOS writes the count beside the menu bar icon; a Windows tray icon cannot hold text, so it gets a dot.
 #[cfg(not(target_os = "linux"))]

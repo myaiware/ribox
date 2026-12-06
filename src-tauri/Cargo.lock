@@ -2553,6 +2553,7 @@ name = "ribox"
 version = "0.0.3"
 dependencies = [
  "block2",
+ "chrono",
  "notify-rust",
  "objc2",
  "objc2-foundation",
