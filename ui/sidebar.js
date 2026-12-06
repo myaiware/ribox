@@ -473,7 +473,7 @@ function renderDays() {
 
 fields.quietEnabled.addEventListener("change", () => fields.quiet.classList.toggle("off", !fields.quietEnabled.checked));
 
-async function openDialog(kind, id, query = "") {
+async function openDialog(kind, id, detail = "") {
   const account = state.accounts.find((a) => a.id === id);
   if (kind !== "add" && kind !== "switch" && kind !== "quiet" && !account) return;
   mode = { kind, id };
@@ -487,6 +487,7 @@ async function openDialog(kind, id, query = "") {
   show(fields.color, kind === "add" || kind === "color");
   show(fields.quiet, kind === "quiet");
   show(fields.cancel, !(kind === "add" && first));
+  fields.cancel.textContent = kind === "mail" ? "Don't Use" : "Cancel";
   fields.error.textContent = "";
   fields.confirm.className = kind === "remove" ? "danger" : "primary";
 
@@ -502,9 +503,9 @@ async function openDialog(kind, id, query = "") {
     fields.confirm.textContent = "Add";
     $("name").value = "";
     $("url").value = "";
-    fields.search.value = query;
+    fields.search.value = detail;
     chosenColor = nextColor();
-    renderPresets(query);
+    renderPresets(detail);
   } else if (kind === "rename") {
     fields.title.textContent = "Rename";
     fields.text.textContent = account.host;
@@ -530,6 +531,10 @@ async function openDialog(kind, id, query = "") {
     fields.quietEnd.value = toTime(quiet.end);
     quietDays = quiet.days;
     renderDays();
+  } else if (kind === "mail") {
+    fields.title.textContent = `Use "${account.name}" for email links?`;
+    fields.text.textContent = `Email links you click in Ribox will open a new message on ${detail}. You can change this in the account's menu.`;
+    fields.confirm.textContent = "Use";
   }
   renderSwatches();
 
@@ -538,7 +543,7 @@ async function openDialog(kind, id, query = "") {
   const focusTarget = {
     switch: switcher.input, add: fields.search, rename: $("name"),
     color: fields.swatches.querySelector("[aria-pressed=true]"), remove: fields.cancel,
-    quiet: fields.quietEnabled,
+    quiet: fields.quietEnabled, mail: fields.confirm,
   }[kind];
   focusTarget?.focus();
 }
@@ -547,12 +552,26 @@ dialog.addEventListener("cancel", (event) => {
   if (mode?.kind === "add" && !state.accounts.length) event.preventDefault();
 });
 
+// A mail question closed without Use or Don't Use drops the link that raised it.
+function answerMail(answer) {
+  const asked = mode;
+  asked.answered = true;
+  return invoke("answer_mail_links", { id: asked.id, answer }).catch((error) => {
+    asked.answered = false;
+    throw error;
+  });
+}
+
 dialog.addEventListener("close", () => {
+  if (mode?.kind === "mail" && !mode.answered) invoke("answer_mail_links", { id: mode.id, answer: null }).catch(showError);
   mode = null;
   invoke("set_overlay", { open: false }).catch(showError);
 });
 
-fields.cancel.addEventListener("click", () => dialog.close());
+fields.cancel.addEventListener("click", () => {
+  if (mode?.kind === "mail") answerMail(false).catch(showError);
+  dialog.close();
+});
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -583,6 +602,8 @@ form.addEventListener("submit", async (event) => {
       if (!start || !end) throw "pick a start and an end time";
       const quiet = { enabled: fields.quietEnabled.checked, start: fromTime(start), end: fromTime(end), days: quietDays };
       await invoke("set_quiet_hours", { quiet });
+    } else if (kind === "mail") {
+      await answerMail(true);
     }
     dialog.close();
   } catch (error) {
@@ -601,5 +622,16 @@ listen("state", (event) => {
   render();
   if (mode?.kind === "switch") renderSwitcher();
 });
-listen("dialog", (event) => openDialog(event.payload.kind, event.payload.id));
+listen("dialog", ({ payload }) => {
+  if (payload.kind === "mail") {
+    // Ribox asks again in case the first question was missed.
+    if (mode?.kind === "mail" && mode.id === payload.id) return;
+    // A page can follow a mail link at any moment; a dialog in use keeps its input.
+    if (dialog.open || !state.accounts.some((a) => a.id === payload.id)) {
+      invoke("answer_mail_links", { id: payload.id, answer: null }).catch(showError);
+      return;
+    }
+  }
+  openDialog(payload.kind, payload.id, payload.host ?? "");
+});
 refresh().catch(showError);

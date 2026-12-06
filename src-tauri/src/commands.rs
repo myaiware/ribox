@@ -5,7 +5,7 @@ use crate::{
     accounts::{Account, AccountPatch},
     background,
     focus::{self, QuietHours},
-    menu, profiles,
+    mailto, menu, profiles,
     shell::{self, StateView},
     Ribox,
 };
@@ -131,6 +131,15 @@ pub async fn focus_menu(window: Window) -> Result<(), String> {
 #[tauri::command]
 pub async fn set_quiet_hours(app: AppHandle, quiet: QuietHours) -> Result<(), String> {
     focus::set_quiet_hours(&app, quiet)
+}
+
+#[tauri::command]
+pub async fn answer_mail_links(
+    app: AppHandle,
+    id: Uuid,
+    answer: Option<bool>,
+) -> Result<(), String> {
+    mailto::answer(&app, id, answer)
 }
 
 #[tauri::command]

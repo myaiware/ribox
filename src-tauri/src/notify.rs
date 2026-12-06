@@ -12,11 +12,11 @@ use uuid::Uuid;
 use crate::{
     accounts::Account,
     badges::{self, Unread},
-    focus, shell, Ribox, MAIN_WINDOW,
+    focus, mailto, shell, Ribox, MAIN_WINDOW,
 };
 
 pub const SHIM_JS: &str = include_str!("notify.js");
-const TAKE_JS: &str = "({ n: window.__riboxTakeNotifications ? window.__riboxTakeNotifications() : [], b: window.__riboxBadge ? window.__riboxBadge() : null, c: window.__riboxInCall ? window.__riboxInCall() : false })";
+const TAKE_JS: &str = "({ n: window.__riboxTakeNotifications ? window.__riboxTakeNotifications() : [], b: window.__riboxBadge ? window.__riboxBadge() : null, c: window.__riboxInCall ? window.__riboxInCall() : false, m: window.__riboxMailHandler ? window.__riboxMailHandler() : null })";
 const POLL_EVERY: Duration = Duration::from_secs(2);
 const EVAL_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_PER_POLL: usize = 3;
@@ -45,6 +45,17 @@ struct Poll {
     b: serde_json::Value,
     #[serde(default)]
     c: serde_json::Value,
+    #[serde(default)]
+    m: serde_json::Value,
+}
+
+// What one poll found on a page.
+#[derive(Debug, Default)]
+struct Page {
+    notifications: Vec<PageNotification>,
+    badge: Unread,
+    in_call: bool,
+    mail_handler: Option<String>,
 }
 
 #[derive(Debug)]
@@ -103,11 +114,15 @@ fn parse_identifier(identifier: &str) -> Option<(Uuid, u64)> {
     Some((account.parse().ok()?, page_id.parse().ok()?))
 }
 
-// The notifications, the unread badge and whether the page is in a call.
-fn parse_poll(json: &str) -> (Vec<PageNotification>, Unread, bool) {
-    let Poll { n: mut items, b, c } = serde_json::from_str(json).unwrap_or_default();
-    let skip = items.len().saturating_sub(MAX_PER_POLL);
-    items.drain(..skip);
+fn parse_poll(json: &str) -> Page {
+    let Poll {
+        n: mut notifications,
+        b,
+        c,
+        m,
+    } = serde_json::from_str(json).unwrap_or_default();
+    let skip = notifications.len().saturating_sub(MAX_PER_POLL);
+    notifications.drain(..skip);
     let badge = match b {
         serde_json::Value::Number(n) => match n.as_f64() {
             Some(n) if n >= 1.0 => Unread::Count(n.min(f64::from(u32::MAX)) as u32),
@@ -116,7 +131,16 @@ fn parse_poll(json: &str) -> (Vec<PageNotification>, Unread, bool) {
         serde_json::Value::String(s) if s == "dot" => Unread::Dot,
         _ => Unread::None,
     };
-    (items, badge, c == serde_json::Value::Bool(true))
+    let mail_handler = match m {
+        serde_json::Value::String(handler) => Some(handler),
+        _ => None,
+    };
+    Page {
+        notifications,
+        badge,
+        in_call: c == serde_json::Value::Bool(true),
+        mail_handler,
+    }
 }
 
 pub fn init(app: &AppHandle) {
@@ -165,21 +189,26 @@ fn take(webview: &Webview, id: Uuid, label: String, pending: Pending) {
         if json.is_empty() {
             return;
         }
-        let (items, badge, in_call) = parse_poll(&json);
-        badges::on_page(&app, id, badge);
+        let page = parse_poll(&json);
+        badges::on_page(&app, id, page.badge);
         let call_changed = app
             .state::<Ribox>()
             .shell
             .lock()
             .unwrap()
-            .set_in_call(&label, in_call);
+            .set_in_call(&label, page.in_call);
         if call_changed {
             shell::reconcile_sounds(&app);
         }
-        if items.is_empty() {
+        if let Some(handler) = page.mail_handler {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move { mailto::registered(&app, id, &handler) });
+        }
+        if page.notifications.is_empty() {
             return;
         }
         let app = app.clone();
+        let items = page.notifications;
         tauri::async_runtime::spawn(async move { deliver(&app, id, items) });
     });
 }
@@ -490,18 +519,18 @@ mod tests {
     #[test]
     fn keeps_the_newest_items_of_a_flood() {
         let json = r#"{"n":[{"id":1,"title":"a"},{"id":2,"title":"b"},{"id":3},{"id":4,"title":"d","silent":true}],"b":null}"#;
-        let (items, badge, in_call) = parse_poll(json);
-        let ids: Vec<u64> = items.iter().map(|n| n.id).collect();
+        let page = parse_poll(json);
+        let ids: Vec<u64> = page.notifications.iter().map(|n| n.id).collect();
         assert_eq!(ids, [2, 3, 4]);
-        assert_eq!(badge, Unread::None);
-        assert!(!in_call);
-        assert!(parse_poll("null").0.is_empty());
-        assert!(parse_poll("not json").0.is_empty());
+        assert_eq!(page.badge, Unread::None);
+        assert!(!page.in_call);
+        assert!(parse_poll("null").notifications.is_empty());
+        assert!(parse_poll("not json").notifications.is_empty());
     }
 
     #[test]
     fn reads_the_badge_a_page_reports() {
-        let badge = |json: &str| parse_poll(json).1;
+        let badge = |json: &str| parse_poll(json).badge;
         assert_eq!(badge(r#"{"n":[],"b":7}"#), Unread::Count(7));
         assert_eq!(badge(r#"{"n":[],"b":0}"#), Unread::None);
         assert_eq!(badge(r#"{"n":[],"b":"dot"}"#), Unread::Dot);
@@ -515,13 +544,29 @@ mod tests {
 
     #[test]
     fn reads_a_call_only_from_a_true_flag() {
-        let call = |json: &str| parse_poll(json).2;
+        let call = |json: &str| parse_poll(json).in_call;
         assert!(call(r#"{"n":[],"b":null,"c":true}"#));
         assert!(!call(r#"{"n":[],"b":null,"c":false}"#));
         assert!(!call(r#"{"n":[],"b":null,"c":"yes"}"#));
         assert!(!call(r#"{"n":[],"b":null}"#));
-        let (items, _, call) = parse_poll(r#"{"n":[{"id":1,"title":"a"}],"b":2,"c":{"x":1}}"#);
-        assert_eq!((items.len(), call), (1, false));
+        let page = parse_poll(r#"{"n":[{"id":1,"title":"a"}],"b":2,"c":{"x":1}}"#);
+        assert_eq!((page.notifications.len(), page.in_call), (1, false));
+    }
+
+    #[test]
+    fn a_strange_mail_handler_value_leaves_the_rest_of_the_poll() {
+        let page = parse_poll(r#"{"n":[{"id":1}],"b":3,"m":"https://a.example/?to=%s"}"#);
+        assert_eq!(
+            page.mail_handler.as_deref(),
+            Some("https://a.example/?to=%s")
+        );
+        assert_eq!(page.badge, Unread::Count(3));
+        let page = parse_poll(r#"{"n":[{"id":1}],"b":3,"m":{"x":1}}"#);
+        assert_eq!(page.mail_handler, None);
+        assert_eq!(
+            (page.notifications.len(), page.badge),
+            (1, Unread::Count(3))
+        );
     }
 
     #[test]

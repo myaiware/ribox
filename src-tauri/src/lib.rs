@@ -45,6 +45,7 @@ pub fn run() {
             commands::set_overlay,
             commands::focus_menu,
             commands::set_quiet_hours,
+            commands::answer_mail_links,
             commands::quit,
         ])
         .on_menu_event(menu::handle)

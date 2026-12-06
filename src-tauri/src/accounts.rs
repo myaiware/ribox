@@ -31,6 +31,12 @@ pub struct Account {
     pub focus_allowed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<Url>,
+    // The compose address, with %s for the link, that the page offered and the user accepted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mail_handler: Option<String>,
+    // Whether this account opens email links; None until the user answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mail_links: Option<bool>,
 }
 
 #[derive(Default, Deserialize)]
@@ -174,6 +180,8 @@ impl Store {
             keep_awake: false,
             focus_allowed: false,
             icon: None,
+            mail_handler: None,
+            mail_links: None,
         };
         self.accounts.push(account.clone());
         self.save()?;
@@ -215,6 +223,29 @@ impl Store {
         account.icon = Some(icon);
         self.save()?;
         Ok(true)
+    }
+
+    pub fn set_mail_links(
+        &mut self,
+        id: Uuid,
+        on: bool,
+        handler: Option<String>,
+    ) -> Result<(), String> {
+        let account = self.get_mut(id)?;
+        account.mail_links = Some(on);
+        if let (true, Some(handler)) = (on, handler) {
+            account.mail_handler = Some(handler);
+        }
+        self.save()
+    }
+
+    pub fn set_mail_handler(&mut self, id: Uuid, handler: String) -> Result<(), String> {
+        let account = self.get_mut(id)?;
+        if account.mail_handler.as_ref() == Some(&handler) {
+            return Ok(());
+        }
+        account.mail_handler = Some(handler);
+        self.save()
     }
 
     pub fn remove(&mut self, id: Uuid) -> Result<Account, String> {
@@ -399,6 +430,34 @@ mod tests {
         let reloaded = Store::load(path);
         assert_eq!(reloaded.accounts().len(), 1);
         assert_eq!(reloaded.quiet_hours(), QuietHours::default());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn keeps_the_email_links_answer_and_the_accepted_handler() {
+        let (mut store, dir) = temp_store();
+        let a = store
+            .add("Mail", "https://webmail.example.com", "#000000")
+            .unwrap();
+        let offer = || Some("https://webmail.example.com/cpsess1/?_to=%s".to_string());
+        store.set_mail_links(a.id, false, offer()).unwrap();
+        let saved = store.get(a.id).unwrap();
+        assert_eq!(
+            (saved.mail_links, saved.mail_handler.as_deref()),
+            (Some(false), None)
+        );
+        store.set_mail_links(a.id, true, offer()).unwrap();
+        store
+            .set_mail_handler(a.id, "https://webmail.example.com/cpsess2/?_to=%s".into())
+            .unwrap();
+        store.set_mail_links(a.id, false, None).unwrap();
+        let reloaded = Store::load(dir.join("accounts.json"));
+        let saved = reloaded.get(a.id).unwrap();
+        assert_eq!(saved.mail_links, Some(false));
+        assert_eq!(
+            saved.mail_handler.as_deref(),
+            Some("https://webmail.example.com/cpsess2/?_to=%s")
+        );
         fs::remove_dir_all(dir).unwrap();
     }
 
