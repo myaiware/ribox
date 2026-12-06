@@ -11,6 +11,7 @@ mod badges;
 mod cache;
 mod commands;
 mod links;
+mod mailto;
 mod menu;
 mod notify;
 mod profiles;

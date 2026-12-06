@@ -5,6 +5,9 @@ use tauri::{
     AppHandle, WebviewUrl, WebviewWindowBuilder, Wry,
 };
 use url::Url;
+use uuid::Uuid;
+
+use crate::mailto;
 
 const CLOSE_MARKER: &str = "\u{2063}ribox-close";
 
@@ -39,6 +42,13 @@ const AUTH_HOSTS: &[&str] = &[
 ];
 
 static NEXT_POPUP: AtomicU64 = AtomicU64::new(1);
+
+// The account whose page, or popup of it, followed a link.
+#[derive(Clone, Copy, Debug)]
+pub struct Source {
+    pub account: Uuid,
+    pub popup: bool,
+}
 
 fn is_auth_host(url: &Url) -> bool {
     let Some(host) = url.host_str() else {
@@ -82,24 +92,33 @@ pub fn open_external(url: &Url) {
     }
 }
 
-pub fn on_navigation(url: &Url) -> bool {
+fn hand_off(app: &AppHandle, source: Source, url: &Url) {
+    if url.scheme() == "mailto" {
+        mailto::open(app, source, url);
+    } else {
+        open_external(url);
+    }
+}
+
+pub fn on_navigation(app: &AppHandle, source: Source, url: &Url) -> bool {
     if navigation_allowed(url) {
         return true;
     }
     if matches!(url.scheme(), "mailto" | "tel") {
-        open_external(url);
+        hand_off(app, source, url);
     }
     false
 }
 
 pub fn on_new_window(
     app: &AppHandle,
+    account: Uuid,
     url: Url,
     features: NewWindowFeatures,
 ) -> NewWindowResponse<Wry> {
     let sized = features.size().is_some();
     match new_window_target(&url, sized) {
-        Target::Popup => match popup(app, &url, features, sized) {
+        Target::Popup => match popup(app, account, &url, features, sized) {
             Ok(window) => NewWindowResponse::Create { window },
             Err(e) => {
                 eprintln!("popup for {url} failed: {e}");
@@ -107,7 +126,11 @@ pub fn on_new_window(
             }
         },
         Target::Browser => {
-            open_external(&url);
+            let source = Source {
+                account,
+                popup: false,
+            };
+            hand_off(app, source, &url);
             NewWindowResponse::Deny
         }
         Target::Drop => NewWindowResponse::Deny,
@@ -116,6 +139,7 @@ pub fn on_new_window(
 
 fn popup(
     app: &AppHandle,
+    account: Uuid,
     url: &Url,
     features: NewWindowFeatures,
     sized: bool,
@@ -141,9 +165,13 @@ fn popup(
         builder = builder.inner_size(1000.0, 760.0);
     }
     let app = app.clone();
+    let source = Source {
+        account,
+        popup: true,
+    };
     builder = builder.on_navigation(move |next| {
         if !navigation_allowed(next) {
-            return on_navigation(next);
+            return on_navigation(&app, source, next);
         }
         if scripted_link && is_web(next) && !is_auth_host(next) {
             open_external(next);

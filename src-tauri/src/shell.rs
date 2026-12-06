@@ -166,16 +166,20 @@ pub struct StateView {
     active: Option<Uuid>,
 }
 
-pub fn display_host(url: &Url) -> String {
+// The service behind a Google sign-in address, where the account lands once signed in.
+pub fn service_url(url: &Url) -> Url {
     let continued = url
         .query_pairs()
         .find(|(key, _)| key == "continue")
         .and_then(|(_, value)| Url::parse(&value).ok());
-    let shown = match (url.host_str(), &continued) {
+    match (url.host_str(), continued) {
         (Some("accounts.google.com"), Some(next)) => next,
-        _ => url,
-    };
-    shown.host_str().unwrap_or_default().to_string()
+        _ => url.clone(),
+    }
+}
+
+pub fn display_host(url: &Url) -> String {
+    service_url(url).host_str().unwrap_or_default().to_string()
 }
 
 pub fn state_view(app: &AppHandle) -> StateView {
@@ -236,16 +240,21 @@ fn account_webview(
         builder = builder.data_directory(crate::profiles::dir(app, account.id)?);
     }
 
+    let id = account.id;
+    let source = links::Source {
+        account: id,
+        popup: false,
+    };
+    let navigator = app.clone();
     let opener = app.clone();
     builder = builder
         .initialization_script(links::POPUP_CLOSE_JS)
         .initialization_script(badges::SCRIPT_JS)
         .initialization_script_for_all_frames(notify::SHIM_JS)
         .on_permission_request(|_, kind| permission(kind))
-        .on_navigation(links::on_navigation)
-        .on_new_window(move |url, features| links::on_new_window(&opener, url, features));
+        .on_navigation(move |url| links::on_navigation(&navigator, source, url))
+        .on_new_window(move |url, features| links::on_new_window(&opener, id, url, features));
 
-    let id = account.id;
     let host = display_host(&account.url);
     let titles = app.clone();
     builder = builder.on_document_title_changed(move |_, title| {
@@ -477,6 +486,10 @@ pub fn webview_of(app: &AppHandle, id: Uuid) -> Option<Webview> {
         .label(id)?
         .to_string();
     app.get_webview(&label)
+}
+
+pub fn is_shown(window: &Window) -> bool {
+    window.is_visible().unwrap_or(true) && !window.is_minimized().unwrap_or(false)
 }
 
 fn sound_muted(app: &AppHandle, id: Uuid) -> bool {
