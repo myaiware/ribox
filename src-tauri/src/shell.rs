@@ -15,7 +15,7 @@ use uuid::Uuid;
 use crate::{
     accounts::Account,
     badges::{self, Badge, Unread},
-    links, notify, user_agent, Ribox,
+    links, notify, sound, user_agent, Ribox,
 };
 
 pub const SIDEBAR: &str = "sidebar";
@@ -153,6 +153,7 @@ pub struct AccountView {
     host: String,
     color: String,
     muted: bool,
+    sound_muted: bool,
     keep_awake: bool,
     icon: Option<Url>,
     alive: bool,
@@ -191,6 +192,7 @@ pub fn state_view(app: &AppHandle) -> StateView {
                 host: display_host(&a.url),
                 color: a.color.clone(),
                 muted: a.muted,
+                sound_muted: a.sound_muted,
                 keep_awake: a.keep_awake,
                 icon: a.icon.clone(),
                 alive: shell.is_alive(a.id),
@@ -335,7 +337,10 @@ pub fn activate(window: &Window, account: &Account) -> tauri::Result<()> {
                 // wake() may have created this label meanwhile.
                 .or_else(|e| app.get_webview(&label).ok_or(e));
             match created {
-                Ok(webview) => webview,
+                Ok(webview) => {
+                    restore_sound(app, account.id, &webview);
+                    webview
+                }
                 Err(e) => {
                     ribox.shell.lock().unwrap().forget_label(account.id, &label);
                     return Err(e);
@@ -395,6 +400,7 @@ pub fn wake(window: &Window, account: &Account) -> tauri::Result<()> {
     if !kept {
         return webview.close();
     }
+    restore_sound(app, account.id, &webview);
     webview.hide()?;
     webview.set_position(position)?;
     // Checked after the hide, so the hide cannot undo a show from activate() meanwhile.
@@ -471,6 +477,25 @@ pub fn webview_of(app: &AppHandle, id: Uuid) -> Option<Webview> {
         .label(id)?
         .to_string();
     app.get_webview(&label)
+}
+
+fn sound_muted(app: &AppHandle, id: Uuid) -> bool {
+    let ribox = app.state::<Ribox>();
+    let store = ribox.store.lock().unwrap();
+    store.get(id).is_some_and(|a| a.sound_muted)
+}
+
+// Webviews start with sound on, so a new one only needs a call when its account is muted.
+fn restore_sound(app: &AppHandle, id: Uuid, webview: &Webview) {
+    if sound_muted(app, id) {
+        let _ = sound::set_muted(webview, true);
+    }
+}
+
+pub fn apply_sound(app: &AppHandle, id: Uuid) {
+    if let Some(webview) = webview_of(app, id) {
+        let _ = sound::set_muted(&webview, sound_muted(app, id));
+    }
 }
 
 pub fn relayout(window: &Window) -> tauri::Result<()> {

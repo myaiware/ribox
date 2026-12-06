@@ -69,7 +69,7 @@ impl Note {
             title,
             subtitle,
             body: clean(&page.body, MAX_BODY),
-            silent: page.silent,
+            silent: page.silent || account.sound_muted,
         }
     }
 
@@ -520,6 +520,20 @@ mod tests {
         };
         let note = Note::new(&account("Work"), untitled);
         assert_eq!((note.title.as_str(), note.subtitle.as_str()), ("Work", ""));
+    }
+
+    #[test]
+    fn a_sound_muted_account_notifies_silently() {
+        let page = || PageNotification {
+            id: 11,
+            title: "Alice".into(),
+            body: String::new(),
+            silent: false,
+        };
+        let mut quiet = account("Work");
+        quiet.sound_muted = true;
+        assert!(Note::new(&quiet, page()).silent);
+        assert!(!Note::new(&account("Work"), page()).silent);
     }
 
     #[test]

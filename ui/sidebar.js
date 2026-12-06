@@ -35,9 +35,17 @@ function describe(account) {
   const parts = [account.name, account.host];
   if (account.unread) parts.push(account.unread === "dot" ? "unread" : `${account.unread} unread`);
   if (account.muted) parts.push("muted");
+  if (account.soundMuted) parts.push("sound muted");
   if (account.keepAwake) parts.push("kept awake");
   if (!account.alive) parts.push("sleeping");
   return parts.join(", ");
+}
+
+function soundOffIcon() {
+  const icon = document.createElement("span");
+  icon.className = "sound-off";
+  icon.append($("sound-off-icon").content.firstElementChild.cloneNode(true));
+  return icon;
 }
 
 function tile(account) {
@@ -67,6 +75,7 @@ function tile(account) {
     icon.src = account.icon;
     avatar.append(icon);
   }
+  if (account.soundMuted) avatar.append(soundOffIcon());
   button.append(avatar);
 
   if (account.unread) {
@@ -357,6 +366,7 @@ function switchRow(account) {
   host.textContent = account.host;
   text.append(name, host);
   row.append(mini, text);
+  if (account.soundMuted) row.append(soundOffIcon());
   if (account.unread) {
     const count = document.createElement("span");
     count.className = account.unread === "dot" ? "count dot" : "count";

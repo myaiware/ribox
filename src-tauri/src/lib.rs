@@ -15,6 +15,7 @@ mod menu;
 mod notify;
 mod profiles;
 mod shell;
+mod sound;
 mod user_agent;
 
 use accounts::Store;

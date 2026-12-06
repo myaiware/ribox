@@ -22,6 +22,8 @@ pub struct Account {
     #[serde(default)]
     pub muted: bool,
     #[serde(default)]
+    pub sound_muted: bool,
+    #[serde(default)]
     pub keep_awake: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<Url>,
@@ -33,6 +35,7 @@ pub struct AccountPatch {
     pub name: Option<String>,
     pub color: Option<String>,
     pub muted: Option<bool>,
+    pub sound_muted: Option<bool>,
     pub keep_awake: Option<bool>,
 }
 
@@ -148,6 +151,7 @@ impl Store {
             url: parse_url(url)?,
             color: clean_color(color)?,
             muted: false,
+            sound_muted: false,
             keep_awake: false,
             icon: None,
         };
@@ -168,6 +172,9 @@ impl Store {
         }
         if let Some(muted) = patch.muted {
             account.muted = muted;
+        }
+        if let Some(sound_muted) = patch.sound_muted {
+            account.sound_muted = sound_muted;
         }
         if let Some(keep_awake) = patch.keep_awake {
             account.keep_awake = keep_awake;
@@ -274,12 +281,14 @@ mod tests {
         let patch = AccountPatch {
             name: Some("B".into()),
             muted: Some(true),
+            sound_muted: Some(true),
             keep_awake: Some(true),
             ..Default::default()
         };
         let updated = store.update(a.id, patch).unwrap();
         assert_eq!((updated.name.as_str(), updated.muted), ("B", true));
-        assert!(Store::load(dir.join("accounts.json")).accounts()[0].keep_awake);
+        let reloaded = Store::load(dir.join("accounts.json"));
+        assert!(reloaded.accounts()[0].keep_awake && reloaded.accounts()[0].sound_muted);
         assert_eq!(store.remove(a.id).unwrap().id, a.id);
         assert!(store.remove(a.id).is_err());
         fs::remove_dir_all(dir).unwrap();
