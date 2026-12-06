@@ -12,6 +12,7 @@ use crate::{
     accounts::{Account, AccountPatch},
     background, cache,
     focus::{self, Status},
+    mailto,
     shell::{self, SIDEBAR},
     Ribox, MAIN_WINDOW,
 };
@@ -20,10 +21,26 @@ use crate::{
 struct Dialog {
     kind: &'static str,
     id: Option<Uuid>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    host: Option<String>,
 }
 
 fn open_dialog(app: &AppHandle, kind: &'static str, id: Option<Uuid>) {
-    let _ = app.emit_to(SIDEBAR, "dialog", Dialog { kind, id });
+    let dialog = Dialog {
+        kind,
+        id,
+        host: None,
+    };
+    let _ = app.emit_to(SIDEBAR, "dialog", dialog);
+}
+
+pub fn ask_mail_links(app: &AppHandle, id: Uuid, host: String) {
+    let dialog = Dialog {
+        kind: "mail",
+        id: Some(id),
+        host: Some(host),
+    };
+    let _ = app.emit_to(SIDEBAR, "dialog", dialog);
 }
 
 pub fn popup_account_menu(window: &Window, account: &Account) -> tauri::Result<()> {
@@ -47,6 +64,13 @@ pub fn popup_account_menu(window: &Window, account: &Account) -> tauri::Result<(
         CheckMenuItemBuilder::with_id(format!("awake:{id}"), "Keep Awake for Notifications")
             .checked(account.keep_awake)
             .build(app)?;
+    let mail = mailto::opens_links(account)
+        .map(|on| {
+            CheckMenuItemBuilder::with_id(format!("mail:{id}"), "Use for Email Links")
+                .checked(on)
+                .build(app)
+        })
+        .transpose()?;
     let reload = MenuItemBuilder::with_id(format!("reload:{id}"), "Reload")
         .enabled(alive)
         .build(app)?;
@@ -64,7 +88,12 @@ pub fn popup_account_menu(window: &Window, account: &Account) -> tauri::Result<(
         .item(&mute)
         .item(&sound)
         .item(&allow)
-        .item(&awake)
+        .item(&awake);
+    let menu = match &mail {
+        Some(mail) => menu.item(mail),
+        None => menu,
+    };
+    let menu = menu
         .separator()
         .text(format!("rename:{id}"), "Rename…")
         .text(format!("color:{id}"), "Change Colour…")
@@ -282,6 +311,11 @@ pub fn handle(app: &AppHandle, event: MenuEvent) {
                 let _ = shell::wake(&window, &account);
             }
             shell::emit_state(app);
+        }
+        "mail" => {
+            if let Err(e) = mailto::toggle(app, account_id) {
+                eprintln!("could not change Use for Email Links: {e}");
+            }
         }
         "rename" => open_dialog(app, "rename", Some(account_id)),
         "color" => open_dialog(app, "color", Some(account_id)),

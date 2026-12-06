@@ -16,7 +16,7 @@ use crate::{
     accounts::Account,
     badges::{self, Badge, Unread},
     focus::{self, QuietHours, Status},
-    links, notify, sound, user_agent, Ribox, MAIN_WINDOW,
+    links, mailto, notify, sound, user_agent, Ribox, MAIN_WINDOW,
 };
 
 pub const SIDEBAR: &str = "sidebar";
@@ -270,6 +270,7 @@ fn account_webview(
     builder = builder
         .initialization_script(links::POPUP_CLOSE_JS)
         .initialization_script(badges::SCRIPT_JS)
+        .initialization_script(mailto::HANDLER_JS)
         .initialization_script_for_all_frames(notify::SHIM_JS)
         .on_permission_request(|_, kind| permission(kind))
         .on_navigation(move |url| links::on_navigation(&navigator, source, url))
