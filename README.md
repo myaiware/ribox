@@ -3,6 +3,16 @@
 # ribox
 All your web apps in one box - rewritten in Rust for your RAM's sanity.
 
+![Ribox with twelve accounts from ten services in the sidebar and Telegram open](docs/screenshots/overview.png)
+
+Twelve accounts from ten services, two Messenger and two Zalo among them, each in its own separate session
+
+| Two Zalo accounts | Switch account with Cmd+T or Ctrl+T |
+| --- | --- |
+| ![Zalo Work open, with Zalo Family as a second Zalo account in the sidebar](docs/screenshots/zalo.png) | ![The Switch account dialog listing each account with its site](docs/screenshots/switcher.png) |
+
+<sub>The demo accounts are not signed in, so each page shows the service's sign-in screen</sub>
+
 ## Download
 
 Pick the file for your system from the [latest release](https://github.com/myaiware/ribox/releases/latest):
