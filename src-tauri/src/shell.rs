@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     thread,
     time::{Duration, Instant},
 };
@@ -15,7 +15,8 @@ use uuid::Uuid;
 use crate::{
     accounts::Account,
     badges::{self, Badge, Unread},
-    links, notify, sound, user_agent, Ribox,
+    focus::{self, QuietHours, Status},
+    links, notify, sound, user_agent, Ribox, MAIN_WINDOW,
 };
 
 pub const SIDEBAR: &str = "sidebar";
@@ -41,6 +42,9 @@ pub struct Shell {
     active: Option<Uuid>,
     overlay: bool,
     badges: HashMap<Uuid, Badge>,
+    // Page sound as last set, by webview label; a new webview starts with sound on.
+    sound: HashMap<String, bool>,
+    in_call: HashSet<String>,
 }
 
 impl Shell {
@@ -75,6 +79,14 @@ impl Shell {
             changed |= badge.shown() != before;
         }
         changed
+    }
+
+    // True when the page's call state changed.
+    pub fn set_in_call(&mut self, label: &str, on: bool) -> bool {
+        if !on {
+            return self.in_call.remove(label);
+        }
+        self.labels.values().any(|alive| alive == label) && self.in_call.insert(label.to_string())
     }
 
     pub fn label(&self, id: Uuid) -> Option<&str> {
@@ -155,15 +167,19 @@ pub struct AccountView {
     muted: bool,
     sound_muted: bool,
     keep_awake: bool,
+    focus_allowed: bool,
     icon: Option<Url>,
     alive: bool,
     unread: Unread,
 }
 
 #[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct StateView {
     accounts: Vec<AccountView>,
     active: Option<Uuid>,
+    focus: Status,
+    quiet_hours: QuietHours,
 }
 
 // The service behind a Google sign-in address, where the account lands once signed in.
@@ -183,6 +199,7 @@ pub fn display_host(url: &Url) -> String {
 }
 
 pub fn state_view(app: &AppHandle) -> StateView {
+    let focus = focus::status(app);
     let ribox = app.state::<Ribox>();
     let store = ribox.store.lock().unwrap();
     let shell = ribox.shell.lock().unwrap();
@@ -198,12 +215,15 @@ pub fn state_view(app: &AppHandle) -> StateView {
                 muted: a.muted,
                 sound_muted: a.sound_muted,
                 keep_awake: a.keep_awake,
+                focus_allowed: a.focus_allowed,
                 icon: a.icon.clone(),
                 alive: shell.is_alive(a.id),
                 unread: shell.unread(a.id),
             })
             .collect(),
         active: shell.active(),
+        focus,
+        quiet_hours: store.quiet_hours(),
     }
 }
 
@@ -346,10 +366,7 @@ pub fn activate(window: &Window, account: &Account) -> tauri::Result<()> {
                 // wake() may have created this label meanwhile.
                 .or_else(|e| app.get_webview(&label).ok_or(e));
             match created {
-                Ok(webview) => {
-                    restore_sound(app, account.id, &webview);
-                    webview
-                }
+                Ok(webview) => webview,
                 Err(e) => {
                     ribox.shell.lock().unwrap().forget_label(account.id, &label);
                     return Err(e);
@@ -364,6 +381,8 @@ pub fn activate(window: &Window, account: &Account) -> tauri::Result<()> {
         webview.set_focus()?;
     }
     emit_state(app);
+    // During Focus the shown account keeps its sound and the one left behind may lose it.
+    reconcile_sounds(app);
     if !evicted.is_empty() {
         badges::refresh_app_badge(app);
     }
@@ -409,7 +428,7 @@ pub fn wake(window: &Window, account: &Account) -> tauri::Result<()> {
     if !kept {
         return webview.close();
     }
-    restore_sound(app, account.id, &webview);
+    reconcile_sounds(app);
     webview.hide()?;
     webview.set_position(position)?;
     // Checked after the hide, so the hide cannot undo a show from activate() meanwhile.
@@ -492,22 +511,51 @@ pub fn is_shown(window: &Window) -> bool {
     window.is_visible().unwrap_or(true) && !window.is_minimized().unwrap_or(false)
 }
 
-fn sound_muted(app: &AppHandle, id: Uuid) -> bool {
+// Every page sound change runs on the main thread, one at a time, so the last state worked out is the one set.
+pub fn reconcile_sounds(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || apply_sounds(&handle));
+}
+
+fn apply_sounds(app: &AppHandle) {
+    let focus = focus::is_on(app);
+    // Getters answer at once on the main thread.
+    let shown = app
+        .get_window(MAIN_WINDOW)
+        .is_some_and(|window| is_shown(&window));
     let ribox = app.state::<Ribox>();
-    let store = ribox.store.lock().unwrap();
-    store.get(id).is_some_and(|a| a.sound_muted)
-}
-
-// Webviews start with sound on, so a new one only needs a call when its account is muted.
-fn restore_sound(app: &AppHandle, id: Uuid, webview: &Webview) {
-    if sound_muted(app, id) {
-        let _ = sound::set_muted(webview, true);
-    }
-}
-
-pub fn apply_sound(app: &AppHandle, id: Uuid) {
-    if let Some(webview) = webview_of(app, id) {
-        let _ = sound::set_muted(&webview, sound_muted(app, id));
+    let changes: Vec<(String, bool)> = {
+        let store = ribox.store.lock().unwrap();
+        let mut shell = ribox.shell.lock().unwrap();
+        let wanted: HashMap<String, bool> = shell
+            .labels
+            .iter()
+            .map(|(id, label)| {
+                let seen = shown && shell.active == Some(*id);
+                let muted = store.get(*id).is_some_and(|account| {
+                    account.sound_muted
+                        || (focus
+                            && !account.focus_allowed
+                            && !seen
+                            && !shell.in_call.contains(label))
+                });
+                (label.clone(), muted)
+            })
+            .collect();
+        shell.sound.retain(|label, _| wanted.contains_key(label));
+        shell.in_call.retain(|label| wanted.contains_key(label));
+        wanted
+            .into_iter()
+            .filter(|(label, muted)| shell.sound.get(label).copied().unwrap_or(false) != *muted)
+            .collect()
+    };
+    for (label, muted) in changes {
+        let Some(webview) = app.get_webview(&label) else {
+            continue;
+        };
+        if sound::set_muted(&webview, muted).is_ok() {
+            ribox.shell.lock().unwrap().sound.insert(label, muted);
+        }
     }
 }
 

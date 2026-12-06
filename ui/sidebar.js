@@ -4,6 +4,7 @@ const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 
 const PALETTE = ["#0b57d0", "#137333", "#b3261e", "#8a4b08", "#7b3fb2", "#00696b", "#a1364f", "#4a5568"];
+const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const IS_MAC = navigator.userAgent.includes("Mac");
 const $ = (id) => document.getElementById(id);
 
@@ -14,16 +15,19 @@ const fields = {
   title: $("dialog-title"), text: $("dialog-text"), presets: $("presets-section"), search: $("search"),
   presetList: $("presets"), name: $("name-field"), url: $("url-field"), color: $("color-field"),
   swatches: $("swatches"), error: $("error"), cancel: $("cancel"), confirm: $("confirm"),
+  quiet: $("quiet-section"), quietEnabled: $("quiet-enabled"), quietStart: $("quiet-start"),
+  quietEnd: $("quiet-end"), quietDays: $("quiet-days"),
 };
 
 const switcher = { section: $("switcher"), input: $("switch-search"), list: $("switch-list") };
 
-let state = { accounts: [], active: null };
+let state = { accounts: [], active: null, focus: { on: false, label: "Focus" }, quietHours: null };
 let mode = null;
 let chosenColor = PALETTE[0];
 let suppressClick = false;
 let drag = null;
 let switchIndex = 0;
+let quietDays = 0;
 
 function initials(name) {
   const words = name.trim().split(/\s+/).filter(Boolean);
@@ -36,6 +40,7 @@ function describe(account) {
   if (account.unread) parts.push(account.unread === "dot" ? "unread" : `${account.unread} unread`);
   if (account.muted) parts.push("muted");
   if (account.soundMuted) parts.push("sound muted");
+  if (account.focusAllowed) parts.push("allowed during Focus");
   if (account.keepAwake) parts.push("kept awake");
   if (!account.alive) parts.push("sleeping");
   return parts.join(", ");
@@ -91,6 +96,10 @@ function tile(account) {
 function render() {
   const focused = document.activeElement?.dataset?.account;
   list.replaceChildren(...state.accounts.map(tile));
+  const moon = $("focus");
+  moon.classList.toggle("on", Boolean(state.focus?.on));
+  moon.title = state.focus?.label || "Focus";
+  moon.setAttribute("aria-label", moon.title);
   if (focused) list.querySelector(`[data-account="${CSS.escape(focused)}"]`)?.focus();
   if (!state.accounts.length && !dialog.open) openDialog("add");
 }
@@ -438,9 +447,35 @@ switcher.list.addEventListener("click", (event) => {
   if (row) chooseSwitch([...switcher.list.children].indexOf(row));
 });
 
+const toTime = (minutes) => `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+const fromTime = (value) => {
+  const [hours, minutes] = value.split(":").map(Number);
+  return hours * 60 + minutes;
+};
+
+function renderDays() {
+  fields.quietDays.replaceChildren(
+    ...DAYS.map((day, i) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "day";
+      button.textContent = day;
+      const pressed = () => button.setAttribute("aria-pressed", String((quietDays & (1 << i)) !== 0));
+      pressed();
+      button.onclick = () => {
+        quietDays ^= 1 << i;
+        pressed();
+      };
+      return button;
+    }),
+  );
+}
+
+fields.quietEnabled.addEventListener("change", () => fields.quiet.classList.toggle("off", !fields.quietEnabled.checked));
+
 async function openDialog(kind, id, query = "") {
   const account = state.accounts.find((a) => a.id === id);
-  if (kind !== "add" && kind !== "switch" && !account) return;
+  if (kind !== "add" && kind !== "switch" && kind !== "quiet" && !account) return;
   mode = { kind, id };
   const first = !state.accounts.length;
   const show = (el, visible) => (el.hidden = !visible);
@@ -450,6 +485,7 @@ async function openDialog(kind, id, query = "") {
   show(fields.name, kind === "add" || kind === "rename");
   show(fields.url, kind === "add");
   show(fields.color, kind === "add" || kind === "color");
+  show(fields.quiet, kind === "quiet");
   show(fields.cancel, !(kind === "add" && first));
   fields.error.textContent = "";
   fields.confirm.className = kind === "remove" ? "danger" : "primary";
@@ -483,6 +519,17 @@ async function openDialog(kind, id, query = "") {
     fields.title.textContent = `Remove "${account.name}"?`;
     fields.text.textContent = "Its sign-in, cookies and site data are deleted. This cannot be undone.";
     fields.confirm.textContent = "Remove";
+  } else if (kind === "quiet") {
+    const quiet = state.quietHours ?? { enabled: false, start: 22 * 60, end: 7 * 60, days: 0x7f };
+    fields.title.textContent = "Quiet hours";
+    fields.text.textContent = "Focus turns on by itself at these times. Only accounts allowed during Focus can then notify you or play sound.";
+    fields.confirm.textContent = "Save";
+    fields.quietEnabled.checked = quiet.enabled;
+    fields.quiet.classList.toggle("off", !quiet.enabled);
+    fields.quietStart.value = toTime(quiet.start);
+    fields.quietEnd.value = toTime(quiet.end);
+    quietDays = quiet.days;
+    renderDays();
   }
   renderSwatches();
 
@@ -491,6 +538,7 @@ async function openDialog(kind, id, query = "") {
   const focusTarget = {
     switch: switcher.input, add: fields.search, rename: $("name"),
     color: fields.swatches.querySelector("[aria-pressed=true]"), remove: fields.cancel,
+    quiet: fields.quietEnabled,
   }[kind];
   focusTarget?.focus();
 }
@@ -529,6 +577,12 @@ form.addEventListener("submit", async (event) => {
       dialog.close();
       await invoke("remove_account", { id });
       return;
+    } else if (kind === "quiet") {
+      const start = fields.quietStart.value;
+      const end = fields.quietEnd.value;
+      if (!start || !end) throw "pick a start and an end time";
+      const quiet = { enabled: fields.quietEnabled.checked, start: fromTime(start), end: fromTime(end), days: quietDays };
+      await invoke("set_quiet_hours", { quiet });
     }
     dialog.close();
   } catch (error) {
@@ -538,6 +592,7 @@ form.addEventListener("submit", async (event) => {
 });
 
 $("add").addEventListener("click", () => openDialog("add"));
+$("focus").addEventListener("click", () => invoke("focus_menu").catch(showError));
 $("find").addEventListener("click", () => openDialog("switch"));
 $("find").title = IS_MAC ? "Switch account (⌘T)" : "Switch account (Ctrl+T)";
 

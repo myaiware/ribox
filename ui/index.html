@@ -9,6 +9,9 @@
 <body>
 <nav class="rail" aria-label="Accounts">
   <div id="accounts" class="accounts" role="tablist" aria-orientation="vertical"></div>
+  <button id="focus" class="focus" type="button" aria-label="Focus" aria-haspopup="menu">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.6 5.1A8 8 0 1 0 18.9 14.4 7 7 0 0 1 9.6 5.1z"/></svg>
+  </button>
   <button id="find" class="find" type="button" aria-label="Switch account">
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>
   </button>
@@ -47,6 +50,22 @@
       <legend>Colour</legend>
       <div id="swatches" class="swatches"></div>
     </fieldset>
+
+    <section id="quiet-section" class="quiet-section">
+      <label class="check"><input id="quiet-enabled" type="checkbox"> Turn on Focus at set times</label>
+      <div class="times">
+        <label class="field">From
+          <input id="quiet-start" type="time">
+        </label>
+        <label class="field">Until
+          <input id="quiet-end" type="time">
+        </label>
+      </div>
+      <fieldset class="field">
+        <legend>Starting on</legend>
+        <div id="quiet-days" class="days"></div>
+      </fieldset>
+    </section>
     <p id="error" class="error" role="alert"></p>
 
     <menu id="actions" class="actions">

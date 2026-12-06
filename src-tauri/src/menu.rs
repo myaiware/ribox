@@ -1,13 +1,17 @@
 use serde::Serialize;
 use tauri::{
-    menu::{CheckMenuItemBuilder, MenuBuilder, MenuEvent, MenuItemBuilder},
-    AppHandle, Emitter, Manager, Window,
+    menu::{
+        CheckMenuItemBuilder, IsMenuItem, MenuBuilder, MenuEvent, MenuItemBuilder, MenuItemKind,
+        PredefinedMenuItem,
+    },
+    AppHandle, Emitter, Manager, Window, Wry,
 };
 use uuid::Uuid;
 
 use crate::{
     accounts::{Account, AccountPatch},
     background, cache,
+    focus::{self, Status},
     shell::{self, SIDEBAR},
     Ribox, MAIN_WINDOW,
 };
@@ -36,6 +40,9 @@ pub fn popup_account_menu(window: &Window, account: &Account) -> tauri::Result<(
     let sound = CheckMenuItemBuilder::with_id(format!("sound:{id}"), "Mute Sound")
         .checked(account.sound_muted)
         .build(app)?;
+    let allow = CheckMenuItemBuilder::with_id(format!("allow:{id}"), "Allow During Focus")
+        .checked(account.focus_allowed)
+        .build(app)?;
     let awake =
         CheckMenuItemBuilder::with_id(format!("awake:{id}"), "Keep Awake for Notifications")
             .checked(account.keep_awake)
@@ -56,6 +63,7 @@ pub fn popup_account_menu(window: &Window, account: &Account) -> tauri::Result<(
         .separator()
         .item(&mute)
         .item(&sound)
+        .item(&allow)
         .item(&awake)
         .separator()
         .text(format!("rename:{id}"), "Rename…")
@@ -66,6 +74,66 @@ pub fn popup_account_menu(window: &Window, account: &Account) -> tauri::Result<(
     #[cfg(not(target_os = "macos"))]
     let menu = menu.separator().text("quit", "Quit Ribox");
     window.popup_menu(&menu.build()?)
+}
+
+// With a status the items describe Focus now; without one they suit a menu built once.
+fn focus_items(app: &AppHandle, status: Option<&Status>) -> tauri::Result<Vec<MenuItemKind<Wry>>> {
+    let mut items = Vec::new();
+    if let Some(status) = status {
+        let line = MenuItemBuilder::with_id("focus-status", &status.label)
+            .enabled(false)
+            .build(app)?;
+        items.push(MenuItemKind::MenuItem(line));
+        items.push(MenuItemKind::Predefined(PredefinedMenuItem::separator(
+            app,
+        )?));
+    }
+    for (id, text) in [
+        ("focus:30", "Focus for 30 Minutes"),
+        ("focus:60", "Focus for 1 Hour"),
+        ("focus:120", "Focus for 2 Hours"),
+        ("focus:on", "Focus Until Turned Off"),
+    ] {
+        items.push(MenuItemKind::MenuItem(
+            MenuItemBuilder::with_id(id, text).build(app)?,
+        ));
+    }
+    let end = MenuItemBuilder::with_id("focus:off", "End Focus")
+        .enabled(status.is_none_or(|status| status.on))
+        .build(app)?;
+    items.push(MenuItemKind::MenuItem(end));
+    items.push(MenuItemKind::Predefined(PredefinedMenuItem::separator(
+        app,
+    )?));
+    items.push(MenuItemKind::MenuItem(
+        MenuItemBuilder::with_id("quiet-hours", "Quiet Hours…").build(app)?,
+    ));
+    Ok(items)
+}
+
+fn refs(items: &[MenuItemKind<Wry>]) -> Vec<&dyn IsMenuItem<Wry>> {
+    items
+        .iter()
+        .map(|item| item as &dyn IsMenuItem<Wry>)
+        .collect()
+}
+
+// For the tray and the macOS app menu, which Linux builds do not have.
+#[cfg(not(target_os = "linux"))]
+pub fn focus_submenu(
+    app: &AppHandle,
+    status: Option<&Status>,
+) -> tauri::Result<tauri::menu::Submenu<Wry>> {
+    let items = focus_items(app, status)?;
+    tauri::menu::SubmenuBuilder::new(app, "Focus")
+        .items(&refs(&items))
+        .build()
+}
+
+pub fn popup_focus_menu(window: &Window) -> tauri::Result<()> {
+    let app = window.app_handle();
+    let items = focus_items(app, Some(&focus::status(app)))?;
+    window.popup_menu(&MenuBuilder::new(app).items(&refs(&items)).build()?)
 }
 
 fn nth_account(app: &AppHandle, index: usize) -> Option<Account> {
@@ -108,6 +176,10 @@ pub fn handle(app: &AppHandle, event: MenuEvent) {
         "show" => return background::show(app),
         "quit" => return background::quit(app),
         "switch" => return open_dialog(app, "switch", None),
+        "quiet-hours" => {
+            background::show(app);
+            return open_dialog(app, "quiet", None);
+        }
         "next" => return activate(app, neighbour(app, 1)),
         "previous" => return activate(app, neighbour(app, -1)),
         "reload-active" => {
@@ -124,6 +196,18 @@ pub fn handle(app: &AppHandle, event: MenuEvent) {
     if action == "goto" {
         let index = arg.parse::<usize>().unwrap_or(0);
         return activate(app, nth_account(app, index));
+    }
+    if action == "focus" {
+        match arg {
+            "off" => focus::end(app),
+            "on" => focus::start(app, None),
+            minutes => {
+                if let Ok(minutes) = minutes.parse::<u64>() {
+                    focus::start(app, Some(minutes));
+                }
+            }
+        }
+        return;
     }
     let Ok(account_id) = arg.parse::<Uuid>() else {
         return;
@@ -167,7 +251,20 @@ pub fn handle(app: &AppHandle, event: MenuEvent) {
             };
             let _ = store.update(account_id, patch);
             drop(store);
-            shell::apply_sound(app, account_id);
+            shell::reconcile_sounds(app);
+            shell::emit_state(app);
+        }
+        "allow" => {
+            let ribox = app.state::<Ribox>();
+            let mut store = ribox.store.lock().unwrap();
+            let allowed = store.get(account_id).is_some_and(|a| a.focus_allowed);
+            let patch = AccountPatch {
+                focus_allowed: Some(!allowed),
+                ..Default::default()
+            };
+            let _ = store.update(account_id, patch);
+            drop(store);
+            shell::reconcile_sounds(app);
             shell::emit_state(app);
         }
         "awake" => {
@@ -240,5 +337,6 @@ pub fn app_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>>
         );
     }
     menu.insert(&accounts.build()?, 4)?;
+    menu.insert(&focus_submenu(app, None)?, 5)?;
     Ok(menu)
 }

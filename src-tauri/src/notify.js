@@ -119,6 +119,50 @@
     });
   }
 
+  // A page in a call keeps its sound during Focus. The page gets the browser's own promise back untouched.
+  const tracks = new Set();
+  const capturing = () => {
+    for (const track of tracks) if (track.readyState !== 'live') tracks.delete(track);
+    return tracks.size > 0;
+  };
+  let heartbeat = 0;
+  const beat = () => {
+    if (!capturing()) {
+      clearInterval(heartbeat);
+      heartbeat = 0;
+      return;
+    }
+    try { window.top.postMessage({ __riboxCall: true }, '*'); } catch {}
+  };
+  const devices = window.MediaDevices && window.MediaDevices.prototype;
+  for (const name of devices ? ['getUserMedia', 'getDisplayMedia'] : []) {
+    const descriptor = Object.getOwnPropertyDescriptor(devices, name);
+    const original = descriptor && descriptor.value;
+    if (typeof original !== 'function') continue;
+    const wrapped = {
+      [name](...args) {
+        const result = original.apply(this, args);
+        Promise.resolve(result).then((stream) => {
+          try { stream.getTracks().forEach((track) => tracks.add(track)); } catch {}
+          if (!isTop && !heartbeat && capturing()) {
+            beat();
+            heartbeat = setInterval(beat, 2000);
+          }
+        }, () => {});
+        return result;
+      },
+    }[name];
+    Object.defineProperty(devices, name, { ...descriptor, value: wrapped });
+  }
+  if (isTop) {
+    // Frames in a call report every 2 s; timers in a hidden page can run late.
+    let framesUntil = 0;
+    window.addEventListener('message', (event) => {
+      if (ours(event, '__riboxCall') && event.source !== window) framesUntil = Date.now() + 10000;
+    }, true);
+    Object.defineProperty(window, '__riboxInCall', { value: () => capturing() || Date.now() < framesUntil });
+  }
+
   const permissions = navigator.permissions;
   if (permissions && typeof permissions.query === 'function') {
     const query = permissions.query.bind(permissions);
