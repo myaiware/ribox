@@ -69,8 +69,8 @@ dialog { width: min(560px, calc(100vw - var(--rail-w) - 48px)); max-height: calc
 dialog::backdrop { background: var(--backdrop); }
 form { display: flex; flex-direction: column; gap: 12px; max-height: calc(100vh - 50px); padding: 20px; overflow: auto; }
 h1 { margin: 0; font-size: 17px; }
-.muted { margin: -6px 0 0; color: var(--fg-muted); }
-.muted:empty, .error:empty { display: none; }
+p.muted { margin: -6px 0 0; color: var(--fg-muted); }
+p.muted:empty, .error:empty { display: none; }
 .field { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; border: 0; font-weight: 600; }
 .field input { padding: 8px 10px; border: 1px solid var(--sep); border-radius: 8px; background: var(--rail-bg); color: var(--fg); font: 400 13px var(--font); }
 .field input:focus-visible, #search:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
