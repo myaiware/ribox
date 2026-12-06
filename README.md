@@ -30,3 +30,7 @@ The builds are not signed yet:
 
 - macOS: open Ribox once, then allow it in System Settings, Privacy & Security
 - Windows: on the SmartScreen warning choose More info, then Run anyway
+
+## License
+
+Ribox is released under the [MIT License](LICENSE)
