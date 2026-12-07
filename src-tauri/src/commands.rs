@@ -76,10 +76,7 @@ pub async fn reorder_accounts(app: AppHandle, ids: Vec<Uuid>) -> Result<(), Stri
 
 #[tauri::command]
 pub async fn reload_account(app: AppHandle, id: Uuid) -> Result<(), String> {
-    match shell::webview_of(&app, id) {
-        Some(webview) => webview.reload().map_err(|e| e.to_string()),
-        None => Ok(()),
-    }
+    shell::reload(&app, id).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

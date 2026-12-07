@@ -1,11 +1,12 @@
 // Clears what the account can download again. Cookies, local storage and IndexedDB keep the sign-in.
-use tauri::Webview;
+use tauri::{Manager, Webview};
+use uuid::Uuid;
 
-pub fn clear(webview: &Webview) -> tauri::Result<()> {
-    let reload = webview.clone();
+pub fn clear(webview: &Webview, id: Uuid) -> tauri::Result<()> {
+    let app = webview.app_handle().clone();
     webview.with_webview(move |platform| {
         platform::clear(platform, move || {
-            let _ = reload.reload();
+            let _ = crate::shell::reload(&app, id);
         })
     })
 }
