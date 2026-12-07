@@ -45,6 +45,8 @@ pub struct Shell {
     // Page sound as last set, by webview label; a new webview starts with sound on.
     sound: HashMap<String, bool>,
     in_call: HashSet<String>,
+    // Webviews past their first page commit: wry holds back earlier evals and drops their callbacks.
+    loaded: HashSet<String>,
 }
 
 impl Shell {
@@ -93,11 +95,18 @@ impl Shell {
         self.labels.get(&id).map(String::as_str)
     }
 
-    pub fn alive(&self) -> Vec<(Uuid, String)> {
+    pub fn loaded(&self) -> Vec<(Uuid, String)> {
         self.labels
             .iter()
+            .filter(|(_, label)| self.loaded.contains(*label))
             .map(|(id, label)| (*id, label.clone()))
             .collect()
+    }
+
+    pub fn page_loaded(&mut self, label: &str) {
+        if self.labels.values().any(|alive| alive == label) {
+            self.loaded.insert(label.to_string());
+        }
     }
 
     fn label_for(&mut self, id: Uuid) -> String {
@@ -153,7 +162,9 @@ impl Shell {
         if self.active == Some(id) {
             self.active = None;
         }
-        self.labels.remove(&id)
+        let label = self.labels.remove(&id)?;
+        self.loaded.remove(&label);
+        Some(label)
     }
 }
 
@@ -282,6 +293,12 @@ fn account_webview(
         badges::on_title(&titles, id, &host, &title);
     });
     Ok(builder.on_page_load(move |webview, payload| {
+        webview
+            .state::<Ribox>()
+            .shell
+            .lock()
+            .unwrap()
+            .page_loaded(webview.label());
         if payload.event() == PageLoadEvent::Finished {
             discover_icon(webview, id);
         }
@@ -695,6 +712,24 @@ mod tests {
         assert_eq!(shell.label(id), Some(second.as_str()));
         shell.forget_label(id, &second);
         assert!(!shell.is_alive(id));
+    }
+
+    #[test]
+    fn a_webview_is_read_only_once_its_own_page_loaded() {
+        let mut shell = Shell::default();
+        let id = Uuid::new_v4();
+        let first = shell.label_for(id);
+        assert!(shell.loaded().is_empty());
+        shell.page_loaded(&first);
+        assert_eq!(shell.loaded(), vec![(id, first.clone())]);
+
+        shell.forget(id);
+        shell.page_loaded(&first);
+        let second = shell.label_for(id);
+        assert!(shell.loaded().is_empty());
+        shell.page_loaded(&second);
+        assert_eq!(shell.loaded(), vec![(id, second)]);
+        assert_eq!(shell.loaded.len(), 1);
     }
 
     #[test]
