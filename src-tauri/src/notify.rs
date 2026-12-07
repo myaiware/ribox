@@ -158,12 +158,12 @@ pub fn init(app: &AppHandle) {
 fn poll(app: &AppHandle, pending: &Pending) {
     focus::tick(app);
     badges::settle(app);
-    let alive = app.state::<Ribox>().shell.lock().unwrap().alive();
+    let loaded = app.state::<Ribox>().shell.lock().unwrap().loaded();
     pending
         .lock()
         .unwrap()
-        .retain(|label, _| alive.iter().any(|(_, alive)| alive == label));
-    for (id, label) in alive {
+        .retain(|label, _| loaded.iter().any(|(_, loaded)| loaded == label));
+    for (id, label) in loaded {
         {
             let mut pending = pending.lock().unwrap();
             if pending
