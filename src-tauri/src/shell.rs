@@ -109,6 +109,11 @@ impl Shell {
         }
     }
 
+    pub fn has_page(&self, id: Uuid) -> bool {
+        self.label(id)
+            .is_some_and(|label| self.loaded.contains(label))
+    }
+
     fn label_for(&mut self, id: Uuid) -> String {
         if let Some(label) = self.labels.get(&id) {
             return label.clone();
@@ -525,6 +530,22 @@ pub fn webview_of(app: &AppHandle, id: Uuid) -> Option<Webview> {
     app.get_webview(&label)
 }
 
+// WebKit has nothing to reload before a first page commits, for example after a launch while offline.
+pub fn reload(app: &AppHandle, id: Uuid) -> tauri::Result<()> {
+    let Some(webview) = webview_of(app, id) else {
+        return Ok(());
+    };
+    let ribox = app.state::<Ribox>();
+    if ribox.shell.lock().unwrap().has_page(id) {
+        return webview.reload();
+    }
+    let home = ribox.store.lock().unwrap().get(id).map(|a| a.url.clone());
+    match home {
+        Some(home) => webview.navigate(home),
+        None => Ok(()),
+    }
+}
+
 pub fn is_shown(window: &Window) -> bool {
     window.is_visible().unwrap_or(true) && !window.is_minimized().unwrap_or(false)
 }
@@ -720,13 +741,16 @@ mod tests {
         let id = Uuid::new_v4();
         let first = shell.label_for(id);
         assert!(shell.loaded().is_empty());
+        assert!(!shell.has_page(id));
         shell.page_loaded(&first);
         assert_eq!(shell.loaded(), vec![(id, first.clone())]);
+        assert!(shell.has_page(id));
 
         shell.forget(id);
         shell.page_loaded(&first);
         let second = shell.label_for(id);
         assert!(shell.loaded().is_empty());
+        assert!(!shell.has_page(id));
         shell.page_loaded(&second);
         assert_eq!(shell.loaded(), vec![(id, second)]);
         assert_eq!(shell.loaded.len(), 1);

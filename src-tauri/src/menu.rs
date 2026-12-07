@@ -212,8 +212,9 @@ pub fn handle(app: &AppHandle, event: MenuEvent) {
         "next" => return activate(app, neighbour(app, 1)),
         "previous" => return activate(app, neighbour(app, -1)),
         "reload-active" => {
-            if let Some(webview) = shell::active_webview(app) {
-                let _ = webview.reload();
+            let active = app.state::<Ribox>().shell.lock().unwrap().active();
+            if let Some(id) = active {
+                let _ = shell::reload(app, id);
             }
             return;
         }
@@ -243,13 +244,11 @@ pub fn handle(app: &AppHandle, event: MenuEvent) {
     };
     match action {
         "reload" => {
-            if let Some(webview) = shell::webview_of(app, account_id) {
-                let _ = webview.reload();
-            }
+            let _ = shell::reload(app, account_id);
         }
         "clear-cache" => {
             if let Some(webview) = shell::webview_of(app, account_id) {
-                if let Err(e) = cache::clear(&webview) {
+                if let Err(e) = cache::clear(&webview, account_id) {
                     eprintln!("could not clear the cache: {e}");
                 }
             }
