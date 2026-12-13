@@ -39,7 +39,8 @@ jobs:
         if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
-          BODY: |
+          INSTALL: |
+            ## Install
             Unsigned build
             macOS: open it once, then allow it in System Settings, Privacy & Security
             Windows: on the SmartScreen warning choose More info, then Run anyway
@@ -47,8 +48,10 @@ jobs:
           id=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
             --jq ".[] | select(.draft and .tag_name == \"$GITHUB_REF_NAME\") | .id" | head -n 1)
           if [ -z "$id" ]; then
+            notes=$(gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$GITHUB_REF_NAME" --jq .body)
+            body=$(printf '%s\n\n%s' "$notes" "$INSTALL")
             id=$(gh api "repos/$GITHUB_REPOSITORY/releases" -f tag_name="$GITHUB_REF_NAME" \
-              -f name="Ribox $GITHUB_REF_NAME" -f body="$BODY" -F draft=true --jq .id)
+              -f name="Ribox $GITHUB_REF_NAME" -f body="$body" -F draft=true --jq .id)
           fi
           echo "id=$id" >> "$GITHUB_OUTPUT"
 
