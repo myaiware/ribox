@@ -19,9 +19,11 @@ mod profiles;
 mod shell;
 mod sound;
 mod user_agent;
+mod window_state;
 
 use accounts::Store;
 use shell::{Shell, SIDEBAR, SIDEBAR_WIDTH};
+use window_state::WindowState;
 
 pub const MAIN_WINDOW: &str = "main";
 
@@ -67,11 +69,36 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             app.set_menu(menu::app_menu(app.handle())?)?;
 
-            let window = WindowBuilder::new(app.handle(), MAIN_WINDOW)
+            let window_state = WindowState::load(app.path().app_data_dir()?.join("window.json"));
+            let placement = window_state.placement(&window_state::screens(app.handle()));
+            app.manage(window_state);
+            let (width, height) = placement
+                .as_ref()
+                .map_or(window_state::DEFAULT_SIZE, |p| p.size);
+            let mut builder = WindowBuilder::new(app.handle(), MAIN_WINDOW)
                 .title("Ribox")
-                .inner_size(1200.0, 800.0)
-                .min_inner_size(480.0, 320.0)
-                .build()?;
+                .inner_size(width, height)
+                .min_inner_size(window_state::MIN_SIZE.0, window_state::MIN_SIZE.1);
+            if let Some(placement) = &placement {
+                builder = match placement.position {
+                    Some((x, y)) => builder.position(x, y),
+                    None => builder.center(),
+                }
+                .prevent_overflow();
+            }
+            let window = builder.build()?;
+            #[cfg(not(target_os = "macos"))]
+            if let Some(placement) = &placement {
+                if let Err(e) = window_state::place_in_pixels(&window, placement) {
+                    eprintln!("could not place the window: {e}");
+                }
+            }
+            window_state::track(&window);
+            if placement.as_ref().is_some_and(|p| p.maximized) {
+                if let Err(e) = window.maximize() {
+                    eprintln!("could not maximize the window: {e}");
+                }
+            }
             let (_, size) = shell::content_area(&window)?;
             window.add_child(
                 WebviewBuilder::new(SIDEBAR, WebviewUrl::App("index.html".into())),
@@ -96,9 +123,16 @@ pub fn run() {
             window.on_window_event(move |event| match event {
                 WindowEvent::Resized(_) => {
                     let _ = shell::relayout(&main);
+                    window_state::track_soon(&main);
                 }
-                WindowEvent::CloseRequested { api, .. } if background::on_close(&main) => {
-                    api.prevent_close();
+                WindowEvent::Moved(_) => window_state::track_soon(&main),
+                WindowEvent::Focused(false) => window_state::save(main.app_handle()),
+                WindowEvent::CloseRequested { api, .. } => {
+                    window_state::track(&main);
+                    window_state::save(main.app_handle());
+                    if background::on_close(&main) {
+                        api.prevent_close();
+                    }
                 }
                 _ => {}
             });

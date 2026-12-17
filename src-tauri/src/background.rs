@@ -31,8 +31,10 @@ pub fn on_close(window: &Window) -> bool {
     window.hide().is_ok()
 }
 
-#[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
 pub fn on_run_event(app: &AppHandle, event: RunEvent) {
+    if let RunEvent::Exit = event {
+        crate::window_state::save(app);
+    }
     #[cfg(target_os = "macos")]
     if let RunEvent::Reopen {
         has_visible_windows: false,
