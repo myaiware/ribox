@@ -1,12 +1,17 @@
-// The main window opens where it was last, at the size it had. Values are logical points.
+// The main window opens where it was last, at the size it had.
 use std::{
     fs, io,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex,
+    },
+    thread,
+    time::Duration,
 };
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, Window};
+use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, Window};
 
 pub const DEFAULT_SIZE: (f64, f64) = (1200.0, 800.0);
 pub const MIN_SIZE: (f64, f64) = (480.0, 320.0);
@@ -14,9 +19,21 @@ const VERSION: u32 = 1;
 // The window counts as reachable while this much of its title bar is on a screen, enough to drag it back.
 const TITLE_BAR: f64 = 32.0;
 const GRIP: (f64, f64) = (64.0, 16.0);
+const SETTLE: Duration = Duration::from_millis(250);
 
+// Logical points, with the scale factor of the screen the window was on.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Frame {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub scale: f64,
+}
+
+// A screen in the units the system places windows in: points on macOS, pixels elsewhere.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Screen {
     pub x: f64,
     pub y: f64,
     pub width: f64,
@@ -36,6 +53,7 @@ pub struct Placement {
     pub size: (f64, f64),
     // None: the window opens centered.
     pub position: Option<(f64, f64)>,
+    pub scale: f64,
     pub maximized: bool,
 }
 
@@ -50,6 +68,7 @@ pub struct WindowState {
     path: PathBuf,
     saved: Option<Saved>,
     current: Mutex<Current>,
+    pending: AtomicBool,
 }
 
 impl WindowState {
@@ -68,11 +87,12 @@ impl WindowState {
             path,
             saved,
             current: Mutex::default(),
+            pending: AtomicBool::new(false),
         }
     }
 
     // `None` on the first launch: the window keeps its default size and the system places it.
-    pub fn placement(&self, screens: &[Frame]) -> Option<Placement> {
+    pub fn placement(&self, screens: &[Screen]) -> Option<Placement> {
         self.saved.map(|saved| place(&saved, screens))
     }
 }
@@ -84,38 +104,51 @@ fn parse(bytes: &[u8]) -> Option<Saved> {
         y,
         width,
         height,
+        scale,
     } = saved.frame;
     let valid = saved.version == VERSION
-        && [x, y, width, height].iter().all(|v| v.is_finite())
+        && [x, y, width, height, scale].iter().all(|v| v.is_finite())
         && width > 0.0
-        && height > 0.0;
+        && height > 0.0
+        && scale > 0.0;
     valid.then_some(saved)
 }
 
-fn place(saved: &Saved, screens: &[Frame]) -> Placement {
+fn place(saved: &Saved, screens: &[Screen]) -> Placement {
     let frame = saved.frame;
     let size = (frame.width.max(MIN_SIZE.0), frame.height.max(MIN_SIZE.1));
+    let unit = if cfg!(target_os = "macos") {
+        1.0
+    } else {
+        frame.scale
+    };
+    let (left, top, width) = (frame.x * unit, frame.y * unit, size.0 * unit);
     let reachable = screens.iter().any(|screen| {
-        let across = (frame.x + size.0).min(screen.x + screen.width) - frame.x.max(screen.x);
-        let down = (frame.y + TITLE_BAR).min(screen.y + screen.height) - frame.y.max(screen.y);
-        across >= GRIP.0 && down >= GRIP.1
+        let across = (left + width).min(screen.x + screen.width) - left.max(screen.x);
+        let down = (top + TITLE_BAR * unit).min(screen.y + screen.height) - top.max(screen.y);
+        across >= GRIP.0 * unit && down >= GRIP.1 * unit
     });
     Placement {
         size,
         position: reachable.then_some((frame.x, frame.y)),
+        scale: frame.scale,
         maximized: saved.maximized,
     }
 }
 
-pub fn screens(app: &AppHandle) -> Vec<Frame> {
+pub fn screens(app: &AppHandle) -> Vec<Screen> {
     app.available_monitors()
         .unwrap_or_default()
         .iter()
         .map(|monitor| {
-            let scale = monitor.scale_factor();
-            let position = monitor.position().to_logical::<f64>(scale);
-            let size = monitor.size().to_logical::<f64>(scale);
-            Frame {
+            let unit = if cfg!(target_os = "macos") {
+                monitor.scale_factor()
+            } else {
+                1.0
+            };
+            let position = monitor.position().to_logical::<f64>(unit);
+            let size = monitor.size().to_logical::<f64>(unit);
+            Screen {
                 x: position.x,
                 y: position.y,
                 width: size.width,
@@ -125,13 +158,54 @@ pub fn screens(app: &AppHandle) -> Vec<Frame> {
         .collect()
 }
 
+// tao on Windows turns a logical position into pixels with the scale of whichever screen it picks,
+// which is the wrong screen when screens differ in scale, so the frame is set again in pixels.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+pub fn place_in_pixels(window: &Window, placement: &Placement) -> tauri::Result<()> {
+    let Some((x, y)) = placement.position else {
+        return Ok(());
+    };
+    let scale = placement.scale;
+    let position = PhysicalPosition::new((x * scale).round() as i32, (y * scale).round() as i32);
+    if window.outer_position()? != position {
+        window.set_position(position)?;
+        window.set_size(PhysicalSize::new(
+            (placement.size.0 * scale).round() as u32,
+            (placement.size.1 * scale).round() as u32,
+        ))?;
+    }
+    Ok(())
+}
+
 struct Reading {
     // None while maximized, full screen or hidden: the frame from before still counts.
     frame: Option<Frame>,
     maximized: bool,
 }
 
-// On every move and resize.
+// tao on Windows sends Moved before it marks a window maximized, so moves and resizes are read
+// once the system is done with them.
+pub fn track_soon(window: &Window) {
+    if window
+        .state::<WindowState>()
+        .pending
+        .swap(true, Ordering::AcqRel)
+    {
+        return;
+    }
+    let window = window.clone();
+    thread::spawn(move || {
+        thread::sleep(SETTLE);
+        let main = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            main.state::<WindowState>()
+                .pending
+                .store(false, Ordering::Release);
+            track(&main);
+        });
+    });
+}
+
 pub fn track(window: &Window) {
     let Ok(Some(reading)) = read(window) else {
         return;
@@ -167,6 +241,7 @@ fn read(window: &Window) -> tauri::Result<Option<Reading>> {
             y: position.y,
             width: size.width,
             height: size.height,
+            scale,
         }),
         maximized,
     }))
@@ -204,7 +279,7 @@ fn write_atomic(path: &Path, saved: &Saved) -> io::Result<()> {
 mod tests {
     use super::*;
 
-    const SCREEN: Frame = Frame {
+    const SCREEN: Screen = Screen {
         x: 0.0,
         y: 0.0,
         width: 1512.0,
@@ -219,6 +294,7 @@ mod tests {
                 y,
                 width,
                 height,
+                scale: 1.0,
             },
             maximized: false,
         }
@@ -226,22 +302,33 @@ mod tests {
 
     #[test]
     fn reads_only_a_whole_current_file() {
-        let good = br#"{"version":1,"x":10.5,"y":40,"width":900,"height":600,"maximized":true}"#;
+        let good =
+            br#"{"version":1,"x":10.5,"y":40,"width":900,"height":600,"scale":1,"maximized":true}"#;
         let parsed = parse(good).unwrap();
         assert_eq!(parsed.frame, saved(10.5, 40.0, 900.0, 600.0).frame);
         assert!(parsed.maximized);
         assert_eq!(parse(b"garbage"), None);
         assert_eq!(parse(br#"{"version":1,"x":0,"y":0,"width":900}"#), None);
         assert_eq!(
-            parse(br#"{"version":2,"x":0,"y":0,"width":900,"height":600,"maximized":false}"#),
+            parse(br#"{"version":2,"x":0,"y":0,"width":900,"height":600,"scale":1,"maximized":false}"#),
             None
         );
         assert_eq!(
-            parse(br#"{"version":1,"x":0,"y":0,"width":0,"height":600,"maximized":false}"#),
+            parse(
+                br#"{"version":1,"x":0,"y":0,"width":0,"height":600,"scale":1,"maximized":false}"#
+            ),
             None
         );
         assert_eq!(
-            parse(br#"{"version":1,"x":1e999,"y":0,"width":900,"height":600,"maximized":false}"#),
+            parse(br#"{"version":1,"x":1e999,"y":0,"width":900,"height":600,"scale":1,"maximized":false}"#),
+            None
+        );
+        assert_eq!(
+            parse(br#"{"version":1,"x":0,"y":0,"width":900,"height":600,"scale":0,"maximized":false}"#),
+            None
+        );
+        assert_eq!(
+            parse(br#"{"version":1,"x":0,"y":0,"width":900,"height":600,"maximized":false}"#),
             None
         );
     }
@@ -254,6 +341,7 @@ mod tests {
             Placement {
                 size: (1000.0, 700.0),
                 position: Some((100.0, 50.0)),
+                scale: 1.0,
                 maximized: false,
             }
         );
@@ -291,7 +379,7 @@ mod tests {
 
     #[test]
     fn finds_a_second_screen() {
-        let left = Frame {
+        let left = Screen {
             x: -1920.0,
             y: -200.0,
             width: 1920.0,
@@ -299,6 +387,31 @@ mod tests {
         };
         let placement = place(&saved(-1500.0, -100.0, 1000.0, 700.0), &[SCREEN, left]);
         assert_eq!(placement.position, Some((-1500.0, -100.0)));
+    }
+
+    #[test]
+    #[cfg(not(target_os = "macos"))]
+    fn checks_screens_in_pixels_off_macos() {
+        // A 150% laptop screen right of a 100% one: 1300 points at 150% is pixel 1950, on the laptop.
+        let external = Screen {
+            x: 0.0,
+            y: 0.0,
+            width: 1920.0,
+            height: 1080.0,
+        };
+        let laptop = Screen {
+            x: 1920.0,
+            y: 0.0,
+            width: 2880.0,
+            height: 1800.0,
+        };
+        let mut on_laptop = saved(1300.0, 100.0, 1000.0, 700.0);
+        on_laptop.frame.scale = 1.5;
+        assert_eq!(
+            place(&on_laptop, &[external, laptop]).position,
+            Some((1300.0, 100.0))
+        );
+        assert_eq!(place(&on_laptop, &[external]).position, None);
     }
 
     #[test]

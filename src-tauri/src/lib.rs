@@ -84,11 +84,21 @@ pub fn run() {
                     Some((x, y)) => builder.position(x, y),
                     None => builder.center(),
                 }
-                .prevent_overflow()
-                .maximized(placement.maximized);
+                .prevent_overflow();
             }
             let window = builder.build()?;
+            #[cfg(not(target_os = "macos"))]
+            if let Some(placement) = &placement {
+                if let Err(e) = window_state::place_in_pixels(&window, placement) {
+                    eprintln!("could not place the window: {e}");
+                }
+            }
             window_state::track(&window);
+            if placement.as_ref().is_some_and(|p| p.maximized) {
+                if let Err(e) = window.maximize() {
+                    eprintln!("could not maximize the window: {e}");
+                }
+            }
             let (_, size) = shell::content_area(&window)?;
             window.add_child(
                 WebviewBuilder::new(SIDEBAR, WebviewUrl::App("index.html".into())),
@@ -113,9 +123,9 @@ pub fn run() {
             window.on_window_event(move |event| match event {
                 WindowEvent::Resized(_) => {
                     let _ = shell::relayout(&main);
-                    window_state::track(&main);
+                    window_state::track_soon(&main);
                 }
-                WindowEvent::Moved(_) => window_state::track(&main),
+                WindowEvent::Moved(_) => window_state::track_soon(&main),
                 WindowEvent::Focused(false) => window_state::save(main.app_handle()),
                 WindowEvent::CloseRequested { api, .. } => {
                     window_state::track(&main);
