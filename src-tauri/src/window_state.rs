@@ -11,7 +11,8 @@ use tauri::{AppHandle, Manager, Window};
 pub const DEFAULT_SIZE: (f64, f64) = (1200.0, 800.0);
 pub const MIN_SIZE: (f64, f64) = (480.0, 320.0);
 const VERSION: u32 = 1;
-// Enough of the title bar to drag the window back by hand.
+// The window counts as reachable while this much of its title bar is on a screen, enough to drag it back.
+const TITLE_BAR: f64 = 32.0;
 const GRIP: (f64, f64) = (64.0, 16.0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -33,7 +34,7 @@ struct Saved {
 #[derive(Debug, PartialEq)]
 pub struct Placement {
     pub size: (f64, f64),
-    // None: let the window open centered, kept inside the screen.
+    // None: the window opens centered.
     pub position: Option<(f64, f64)>,
     pub maximized: bool,
 }
@@ -96,7 +97,7 @@ fn place(saved: &Saved, screens: &[Frame]) -> Placement {
     let size = (frame.width.max(MIN_SIZE.0), frame.height.max(MIN_SIZE.1));
     let reachable = screens.iter().any(|screen| {
         let across = (frame.x + size.0).min(screen.x + screen.width) - frame.x.max(screen.x);
-        let down = (frame.y + GRIP.1).min(screen.y + screen.height) - frame.y.max(screen.y);
+        let down = (frame.y + TITLE_BAR).min(screen.y + screen.height) - frame.y.max(screen.y);
         across >= GRIP.0 && down >= GRIP.1
     });
     Placement {
@@ -256,6 +257,12 @@ mod tests {
                 maximized: false,
             }
         );
+    }
+
+    #[test]
+    fn keeps_a_frame_whose_border_pokes_above_the_screen() {
+        let placement = place(&saved(-7.0, -7.0, 760.0, 900.0), &[SCREEN]);
+        assert_eq!(placement.position, Some((-7.0, -7.0)));
     }
 
     #[test]

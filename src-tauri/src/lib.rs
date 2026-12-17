@@ -82,9 +82,10 @@ pub fn run() {
             if let Some(placement) = &placement {
                 builder = match placement.position {
                     Some((x, y)) => builder.position(x, y),
-                    None => builder.center().prevent_overflow(),
-                };
-                builder = builder.maximized(placement.maximized);
+                    None => builder.center(),
+                }
+                .prevent_overflow()
+                .maximized(placement.maximized);
             }
             let window = builder.build()?;
             window_state::track(&window);
