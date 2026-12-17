@@ -123,11 +123,13 @@ fn place(saved: &Saved, screens: &[Screen]) -> Placement {
         frame.scale
     };
     let (left, top, width) = (frame.x * unit, frame.y * unit, size.0 * unit);
-    let reachable = screens.iter().any(|screen| {
-        let across = (left + width).min(screen.x + screen.width) - left.max(screen.x);
-        let down = (top + TITLE_BAR * unit).min(screen.y + screen.height) - top.max(screen.y);
-        across >= GRIP.0 * unit && down >= GRIP.1 * unit
-    });
+    // macOS sometimes lists no screens this early in a launch: that says nothing about the frame.
+    let reachable = screens.is_empty()
+        || screens.iter().any(|screen| {
+            let across = (left + width).min(screen.x + screen.width) - left.max(screen.x);
+            let down = (top + TITLE_BAR * unit).min(screen.y + screen.height) - top.max(screen.y);
+            across >= GRIP.0 * unit && down >= GRIP.1 * unit
+        });
     Placement {
         size,
         position: reachable.then_some((frame.x, frame.y)),
@@ -371,9 +373,13 @@ mod tests {
             let placement = place(&saved(x, y, 1000.0, 700.0), &[SCREEN]);
             assert_eq!(placement.position, None, "at {x},{y}");
         }
+    }
+
+    #[test]
+    fn keeps_the_position_when_no_screen_is_listed() {
         assert_eq!(
             place(&saved(100.0, 50.0, 1000.0, 700.0), &[]).position,
-            None
+            Some((100.0, 50.0))
         );
     }
 
